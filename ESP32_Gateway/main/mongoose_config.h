@@ -1,0 +1,17 @@
+#pragma once
+
+#define MG_ARCH MG_ARCH_ESP32
+
+#define MG_ENABLE_TCPIP 0
+#define MG_ENABLE_LWIP 1
+#define MG_ENABLE_SOCKET 1
+#define MG_ENABLE_FREERTOS_TCP 0
+
+#define MG_OTA MG_OTA_NONE
+#define MG_TLS MG_TLS_NONE
+
+#define MG_ENABLE_DIRLIST 0
+#define MG_ENABLE_POSIX_FS 0
+
+#define MG_MAX_RECV_SIZE (8 * 1024)
+#define MG_SOCK_LISTEN_BACKLOG_SIZE 4

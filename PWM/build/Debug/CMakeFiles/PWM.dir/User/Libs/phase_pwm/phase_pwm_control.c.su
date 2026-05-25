@@ -1,0 +1,7 @@
+D:/Projects/PWM/PWM/User/Libs/phase_pwm/phase_pwm_control.c:6:17:phase_pwm_get_timer_clock	48	static
+D:/Projects/PWM/PWM/User/Libs/phase_pwm/phase_pwm_control.c:43:27:phase_pwm_check_handle	16	static
+D:/Projects/PWM/PWM/User/Libs/phase_pwm/phase_pwm_control.c:51:13:phase_pwm_gate_outputs_off	16	static
+D:/Projects/PWM/PWM/User/Libs/phase_pwm/phase_pwm_control.c:57:13:phase_pwm_gate_outputs_on	16	static
+D:/Projects/PWM/PWM/User/Libs/phase_pwm/phase_pwm_control.c:63:20:phase_pwm_apply	72	static
+D:/Projects/PWM/PWM/User/Libs/phase_pwm/phase_pwm_control.c:104:20:phase_pwm_start	80	static
+D:/Projects/PWM/PWM/User/Libs/phase_pwm/phase_pwm_control.c:125:20:phase_pwm_stop	24	static

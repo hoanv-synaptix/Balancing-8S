@@ -1,0 +1,2 @@
+source D:/Projects/PWM/ESP32_Gateway/build/gdbinit/symbols
+source D:/Projects/PWM/ESP32_Gateway/build/gdbinit/connect

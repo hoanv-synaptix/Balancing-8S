@@ -1,0 +1,15 @@
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:10:16:address_range_is_writable	24	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:26:16:erase_region	40	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:49:16:stack_pointer_is_valid	16	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:54:16:reset_vector_is_valid	32	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:63:16:image_vectors_are_valid	32	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:79:9:Bootloader_Init	4	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:87:9:Bootloader_Erase_SlotA	8	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:95:9:Bootloader_Erase_SlotB	8	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:103:9:Bootloader_FlashBegin	8	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:112:9:Bootloader_FlashNext	56	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:132:9:Bootloader_CopySlotBToSlotA	184	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:196:9:Bootloader_FlashEnd	8	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:205:9:Bootloader_CheckSlotForApplication	16	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:217:9:Bootloader_CheckForApplication	8	static
+D:/Projects/PWM/bootloader_f1/Bootloader/Core/Src/bootloader.c:225:6:Bootloader_JumpToApplication	32	static,ignoring_inline_asm
