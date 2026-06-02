@@ -95,10 +95,24 @@ static void ota_task(void *param) {
     }
 
     s_in_progress = false;
+    
+    if (s_led_pin != GPIO_NUM_NC) {
+        gpio_set_level(s_led_pin, 0);
+    }
+
     if (s_result_cb != NULL) {
         s_result_cb(ok, s_filepath, s_cb_ctx);
     }
     vTaskDelete(NULL);
+}
+
+static bool file_exists(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (f) {
+        fclose(f);
+        return true;
+    }
+    return false;
 }
 
 static void recovery_task(void *param) {
@@ -115,7 +129,7 @@ static void recovery_task(void *param) {
     }
 
     if (stm32_in_bootloader) {
-        if (access(s_filepath, F_OK) == 0 && (s_recovery_cb == NULL || s_recovery_cb(s_filepath))) {
+        if (file_exists(s_filepath) && (s_recovery_cb == NULL || s_recovery_cb(s_filepath))) {
             ESP_LOGI(TAG, "STM32 is in Bootloader and update file exists! Auto-recovering...");
             xTaskCreate(ota_task, "stm32_ota_task", 4096, NULL, 5, NULL);
         } else {

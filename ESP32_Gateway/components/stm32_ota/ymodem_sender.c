@@ -218,12 +218,10 @@ bool ymodem_send(ymodem_file_t *file) {
         return false;
     }
 
-    // 5. Send empty Block 0 to end session
-    // Receiver might send 'C' again after ACK, wait for it
-    wait_for_char(C_CHAR, YMODEM_TIMEOUT_MS);
-    
-    memset(block0, 0, PACKET_SIZE);
-    send_packet(block0, PACKET_SIZE, 0);
+    // Note: Some standard YMODEM receivers expect an empty Block 0 to formally close the session.
+    // However, this STM32 bootloader jumps to the app immediately after acknowledging EOT.
+    // Waiting for 'C' and sending an empty Block 0 here causes a 30-second timeout.
+    // So we skip the final Block 0.
 
     ESP_LOGI(TAG, "YMODEM transfer completed successfully");
     return true;

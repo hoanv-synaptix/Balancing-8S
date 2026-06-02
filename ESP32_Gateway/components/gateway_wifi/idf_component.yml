@@ -1,0 +1,6 @@
+dependencies:
+  idf: "5.5.4"
+  gateway_storage:
+    path: ../gateway_storage
+  ota_cloud:
+    path: ../ota_cloud

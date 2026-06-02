@@ -10,6 +10,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "mbedtls/sha256.h"
+#include "sys_config.h"
 #include "nvs.h"
 
 #include <ctype.h>
@@ -25,7 +26,7 @@ static const char *TAG = "ota_cloud";
 #define OTA_NVS_NAMESPACE "ota"
 #define OTA_KEY_AUTO_CHECK "auto_check"
 #define OTA_KEY_AUTO_FLASH "auto_flash"
-#define OTA_KEY_CHECK_INTERVAL "check_interval_sec"
+#define OTA_KEY_CHECK_INTERVAL "chk_intvl_sec"
 #define OTA_KEY_MANIFEST_URL "manifest_url"
 #define OTA_KEY_CURRENT_VERSION "current_ver"
 #define OTA_KEY_CURRENT_LABEL "current_lbl"
@@ -40,6 +41,16 @@ static const char *TAG = "ota_cloud";
 #define OTA_SCHEDULER_POLL_MS 5000
 #define OTA_DEFAULT_CHECK_INTERVAL_SEC 3600
 #define OTA_FAILED_RETRY_COOLDOWN_MS (24ULL * 60ULL * 60ULL * 1000ULL)
+#define OTA_MANIFEST_SCHEMA_EXPECTED "ota-manifest-v1"
+
+static bool file_exists(const char *path) {
+    FILE *f = fopen(path, "r");
+    if (f) {
+        fclose(f);
+        return true;
+    }
+    return false;
+}
 
 typedef enum {
     OTA_JOB_CHECK = 0,
@@ -185,16 +196,19 @@ static esp_err_t load_state_locked(void) {
     if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
     if (err != ESP_OK) return err;
 
-    uint8_t auto_check = 1, auto_flash = 1, pending = 0;
+    uint8_t pending = 0;
     uint32_t interval = OTA_DEFAULT_CHECK_INTERVAL_SEC;
     int32_t current_version = 0;
     size_t len = sizeof(s_cfg.manifest_url);
     size_t lbl_len = sizeof(s_status.current_version_label);
 
-    if (nvs_get_u8(nvs, OTA_KEY_AUTO_CHECK, &auto_check) == ESP_OK) s_cfg.auto_check = auto_check != 0;
-    if (nvs_get_u8(nvs, OTA_KEY_AUTO_FLASH, &auto_flash) == ESP_OK) s_cfg.auto_flash = auto_flash != 0;
+    // Force auto check and flash to true regardless of NVS
+    s_cfg.auto_check = true;
+    s_cfg.auto_flash = true;
     if (nvs_get_u32(nvs, OTA_KEY_CHECK_INTERVAL, &interval) == ESP_OK && interval > 0) s_cfg.check_interval_sec = interval;
-    if (nvs_get_str(nvs, OTA_KEY_MANIFEST_URL, s_cfg.manifest_url, &len) != ESP_OK) s_cfg.manifest_url[0] = '\0';
+    if (nvs_get_str(nvs, OTA_KEY_MANIFEST_URL, s_cfg.manifest_url, &len) != ESP_OK || s_cfg.manifest_url[0] == '\0') {
+        safe_copy(s_cfg.manifest_url, sizeof(s_cfg.manifest_url), CONFIG_OTA_MANIFEST_URL);
+    }
 
     if (nvs_get_i32(nvs, OTA_KEY_CURRENT_VERSION, &current_version) == ESP_OK) s_status.current_version_code = current_version;
     if (nvs_get_str(nvs, OTA_KEY_CURRENT_LABEL, s_status.current_version_label, &lbl_len) != ESP_OK) {
@@ -218,10 +232,18 @@ static esp_err_t parse_manifest(const char *json, ota_manifest_t *m) {
 
     struct mg_str body = mg_str(json);
     char *schema = mg_json_get_str(body, "$.schema");
-    if (schema) {
-        safe_copy(m->schema, sizeof(m->schema), schema);
-        mg_free(schema);
+    if (!schema) {
+        ESP_LOGW(TAG, "Manifest schema missing");
+        return ESP_ERR_INVALID_ARG;
     }
+    safe_copy(m->schema, sizeof(m->schema), schema);
+    mg_free(schema);
+
+    if (strcmp(m->schema, OTA_MANIFEST_SCHEMA_EXPECTED) != 0) {
+        ESP_LOGW(TAG, "Unexpected manifest schema: %s", m->schema);
+        return ESP_ERR_INVALID_ARG;
+    }
+
     m->version_code = (int32_t) mg_json_get_long(body, "$.version_code", -1);
     char *version_label = mg_json_get_str(body, "$.version_label");
     if (version_label) {
@@ -233,15 +255,15 @@ static esp_err_t parse_manifest(const char *json, ota_manifest_t *m) {
         safe_copy(m->firmware_url, sizeof(m->firmware_url), firmware_url);
         mg_free(firmware_url);
     }
-    m->firmware_size = (uint32_t) mg_json_get_long(body, "$.firmware_size", -1);
+    int64_t firmware_size = mg_json_get_long(body, "$.firmware_size", -1);
+    if (firmware_size < 0 || firmware_size > (int64_t) UINT32_MAX) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    m->firmware_size = (uint32_t) firmware_size;
     char *sha = mg_json_get_str(body, "$.firmware_sha256");
     if (sha) {
         safe_copy(m->firmware_sha256, sizeof(m->firmware_sha256), sha);
         mg_free(sha);
-    }
-
-    if (m->schema[0] != '\0' && strcmp(m->schema, "ota-manifest-v1") != 0) {
-        ESP_LOGW(TAG, "Unexpected manifest schema: %s", m->schema);
     }
 
     if (m->version_code < 0 || m->version_label[0] == '\0' || m->firmware_url[0] == '\0' ||
@@ -352,6 +374,13 @@ static esp_err_t fetch_text(const char *url, char **out_body, size_t *out_len) {
     }
 
     body[total] = '\0';
+
+    // Strip UTF-8 BOM if present
+    if (total >= 3 && (unsigned char)body[0] == 0xEF && (unsigned char)body[1] == 0xBB && (unsigned char)body[2] == 0xBF) {
+        memmove(body, body + 3, total - 2); // Shift including null terminator
+        total -= 3;
+    }
+
     *out_body = body;
     *out_len = total;
     esp_http_client_cleanup(client);
@@ -372,6 +401,14 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
     esp_err_t err = validate_url(m->firmware_url, true);
     if (err != ESP_OK) return err;
 
+    unlink(OTA_PARTIAL_PATH);
+    unlink(OTA_FINAL_PATH);
+
+    lock_ctx();
+    s_status.pending_flash = false;
+    (void) save_cfg_locked();
+    unlock_ctx();
+
     size_t total = 0, used = 0;
     err = esp_spiffs_info(NULL, &total, &used);
     if (err != ESP_OK) return err;
@@ -382,8 +419,6 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
         ESP_LOGE(TAG, "Not enough SPIFFS space: need=%lu free=%lu", (unsigned long) m->firmware_size, (unsigned long) free_bytes);
         return ESP_ERR_NO_MEM;
     }
-
-    unlink(OTA_PARTIAL_PATH);
 
     esp_http_client_handle_t client = NULL;
     err = create_http_client(m->firmware_url, "application/octet-stream", &client);
@@ -404,7 +439,7 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
         return ESP_ERR_INVALID_SIZE;
     }
 
-    FILE *fp = fopen(OTA_PARTIAL_PATH, "wb");
+    FILE *fp = fopen(OTA_FINAL_PATH, "wb");
     if (!fp) {
         esp_http_client_cleanup(client);
         return ESP_FAIL;
@@ -416,7 +451,7 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
     mbedtls_sha256_init(&sha);
     if (mbedtls_sha256_starts(&sha, 0) != 0) {
         fclose(fp);
-        unlink(OTA_PARTIAL_PATH);
+        unlink(OTA_FINAL_PATH);
         esp_http_client_cleanup(client);
         mbedtls_sha256_free(&sha);
         return ESP_FAIL;
@@ -427,7 +462,7 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
     while (written < m->firmware_size) {
         if (s_status.cancel_requested) {
             fclose(fp);
-            unlink(OTA_PARTIAL_PATH);
+            unlink(OTA_FINAL_PATH);
             esp_http_client_cleanup(client);
             mbedtls_sha256_free(&sha);
             return ESP_ERR_INVALID_STATE;
@@ -439,7 +474,7 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
         if (n <= 0) {
             ESP_LOGE(TAG, "HTTP read failed at %lu", (unsigned long) written);
             fclose(fp);
-            unlink(OTA_PARTIAL_PATH);
+            unlink(OTA_FINAL_PATH);
             esp_http_client_cleanup(client);
             mbedtls_sha256_free(&sha);
             return ESP_FAIL;
@@ -448,7 +483,7 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
         if (fwrite(buf, 1, (size_t) n, fp) != (size_t) n) {
             ESP_LOGE(TAG, "SPIFFS write failed at %lu", (unsigned long) written);
             fclose(fp);
-            unlink(OTA_PARTIAL_PATH);
+            unlink(OTA_FINAL_PATH);
             esp_http_client_cleanup(client);
             mbedtls_sha256_free(&sha);
             return ESP_FAIL;
@@ -456,7 +491,7 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
 
         if (mbedtls_sha256_update(&sha, buf, (size_t) n) != 0) {
             fclose(fp);
-            unlink(OTA_PARTIAL_PATH);
+            unlink(OTA_FINAL_PATH);
             esp_http_client_cleanup(client);
             mbedtls_sha256_free(&sha);
             return ESP_FAIL;
@@ -471,7 +506,7 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
 
     if (mbedtls_sha256_finish(&sha, digest) != 0) {
         fclose(fp);
-        unlink(OTA_PARTIAL_PATH);
+        unlink(OTA_FINAL_PATH);
         esp_http_client_cleanup(client);
         mbedtls_sha256_free(&sha);
         return ESP_FAIL;
@@ -482,7 +517,7 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
     if (strcasecmp(digest_hex, m->firmware_sha256) != 0) {
         ESP_LOGE(TAG, "SHA256 mismatch: got=%s expected=%s", digest_hex, m->firmware_sha256);
         fclose(fp);
-        unlink(OTA_PARTIAL_PATH);
+        unlink(OTA_FINAL_PATH);
         esp_http_client_cleanup(client);
         return ESP_ERR_INVALID_CRC;
     }
@@ -490,13 +525,6 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
     fflush(fp);
     fclose(fp);
     esp_http_client_cleanup(client);
-
-    unlink(OTA_FINAL_PATH);
-    if (rename(OTA_PARTIAL_PATH, OTA_FINAL_PATH) != 0) {
-        unlink(OTA_PARTIAL_PATH);
-        return ESP_FAIL;
-    }
-
     return ESP_OK;
 }
 
@@ -512,7 +540,7 @@ static bool should_skip_version(const ota_manifest_t *m, bool force) {
 
 static esp_err_t stage_pending_locked(const char *filepath) {
     if (!filepath || filepath[0] == '\0') return ESP_ERR_INVALID_ARG;
-    if (access(filepath, F_OK) != 0) return ESP_ERR_NOT_FOUND;
+    if (!file_exists(filepath)) return ESP_ERR_NOT_FOUND;
     s_status.pending_flash = true;
     s_status.state = OTA_STATE_WAITING_BOOTLOADER;
     clear_error_locked();
@@ -520,7 +548,7 @@ static esp_err_t stage_pending_locked(const char *filepath) {
 }
 
 static esp_err_t flash_staged_locked(void) {
-    if (access(OTA_FINAL_PATH, F_OK) != 0) return ESP_ERR_NOT_FOUND;
+    if (!file_exists(OTA_FINAL_PATH)) return ESP_ERR_NOT_FOUND;
 
     s_status.cancel_requested = false;
     s_status.state = OTA_STATE_FLASHING;
@@ -554,7 +582,7 @@ static void ota_job_task(void *arg) {
 
     if (job.type == OTA_JOB_FLASH) {
         lock_ctx();
-        if (access(OTA_FINAL_PATH, F_OK) != 0) {
+        if (!file_exists(OTA_FINAL_PATH)) {
             s_status.busy = false;
             s_status.state = OTA_STATE_FAILED;
             set_error_locked("Staged firmware missing");
@@ -581,8 +609,14 @@ static void ota_job_task(void *arg) {
     if (err != ESP_OK) {
         lock_ctx();
         s_status.busy = false;
-        s_status.state = OTA_STATE_FAILED;
-        set_error_locked("Manifest fetch failed: %s", esp_err_to_name(err));
+        if (err == ESP_ERR_INVALID_STATE && s_status.cancel_requested) {
+            s_status.state = OTA_STATE_CANCELED;
+            s_status.cancel_requested = false;
+        } else {
+            s_status.state = OTA_STATE_FAILED;
+            set_error_locked("Manifest fetch failed: %s", esp_err_to_name(err));
+            ESP_LOGE(TAG, "Manifest fetch failed: %s", esp_err_to_name(err));
+        }
         unlock_ctx();
         vTaskDelete(NULL);
         return;
@@ -617,22 +651,48 @@ static void ota_job_task(void *arg) {
         return;
     }
 
+    bool need_download = true;
     lock_ctx();
-    s_status.state = OTA_STATE_DOWNLOADING_BIN;
+    if (s_status.pending_flash && s_status.target_version_code == manifest.version_code && file_exists(OTA_FINAL_PATH)) {
+        need_download = false;
+        s_status.bytes_done = manifest.firmware_size;
+        s_status.bytes_total = manifest.firmware_size;
+    } else {
+        s_status.state = OTA_STATE_DOWNLOADING_BIN;
+    }
     unlock_ctx();
 
-    err = download_firmware(&manifest);
+    if (need_download) {
+        err = download_firmware(&manifest);
+    } else {
+        err = ESP_OK;
+    }
+
     if (err != ESP_OK) {
         lock_ctx();
         s_status.busy = false;
-        s_status.state = OTA_STATE_FAILED;
-        set_error_locked("Download failed: %s", esp_err_to_name(err));
+        if (err == ESP_ERR_INVALID_STATE && s_status.cancel_requested) {
+            s_status.state = OTA_STATE_CANCELED;
+            s_status.cancel_requested = false;
+        } else {
+            s_status.state = OTA_STATE_FAILED;
+            set_error_locked("Download failed: %s", esp_err_to_name(err));
+            ESP_LOGE(TAG, "Download failed: %s", esp_err_to_name(err));
+        }
         unlock_ctx();
         vTaskDelete(NULL);
         return;
     }
 
     lock_ctx();
+    if (s_status.cancel_requested) {
+        s_status.busy = false;
+        s_status.cancel_requested = false;
+        s_status.state = OTA_STATE_CANCELED;
+        unlock_ctx();
+        vTaskDelete(NULL);
+        return;
+    }
     s_status.state = OTA_STATE_STAGING;
     err = stage_pending_locked(OTA_FINAL_PATH);
     unlock_ctx();
@@ -641,6 +701,7 @@ static void ota_job_task(void *arg) {
         s_status.busy = false;
         s_status.state = OTA_STATE_FAILED;
         set_error_locked("Stage failed: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "Stage failed: %s", esp_err_to_name(err));
         unlock_ctx();
         vTaskDelete(NULL);
         return;
@@ -648,12 +709,23 @@ static void ota_job_task(void *arg) {
 
     if (s_cfg.auto_flash) {
         lock_ctx();
+        if (s_status.cancel_requested) {
+            s_status.busy = false;
+            s_status.cancel_requested = false;
+            s_status.state = OTA_STATE_CANCELED;
+            unlock_ctx();
+            vTaskDelete(NULL);
+            return;
+        }
         err = flash_staged_locked();
         unlock_ctx();
         if (err != ESP_OK) {
             lock_ctx();
             s_status.busy = false;
+            ESP_LOGE(TAG, "flash_staged_locked failed!");
             unlock_ctx();
+        } else {
+            ESP_LOGI(TAG, "Download & flash prep completed successfully");
         }
         vTaskDelete(NULL);
         return;
@@ -743,7 +815,7 @@ static esp_err_t ota_enqueue_job(ota_job_type_t type, const char *manifest_url, 
     job->force = force;
     safe_copy(job->manifest_url, sizeof(job->manifest_url), url_buf);
 
-    BaseType_t ok = xTaskCreate(ota_job_task, "ota_cloud_job", 8192, job, 5, NULL);
+    BaseType_t ok = xTaskCreate(ota_job_task, "ota_cloud_job", 12288, job, 5, NULL);
     if (ok != pdPASS) {
         free(job);
         lock_ctx();
@@ -820,7 +892,7 @@ void ota_cloud_notify_sta_connected(bool connected) {
 
 esp_err_t ota_cloud_mark_staged(const char *filepath) {
     if (!filepath || filepath[0] == '\0') return ESP_ERR_INVALID_ARG;
-    if (access(filepath, F_OK) != 0) return ESP_ERR_NOT_FOUND;
+    if (!file_exists(filepath)) return ESP_ERR_NOT_FOUND;
 
     lock_ctx();
     if (s_status.busy) {
@@ -840,7 +912,7 @@ esp_err_t ota_cloud_mark_staged(const char *filepath) {
 bool ota_cloud_recovery_allowed(const char *filepath) {
     bool allowed = false;
     lock_ctx();
-    if (filepath && filepath[0] != '\0' && s_status.pending_flash && !s_status.busy && access(filepath, F_OK) == 0) {
+    if (filepath && filepath[0] != '\0' && s_status.pending_flash && !s_status.busy && file_exists(filepath)) {
         allowed = true;
     }
     unlock_ctx();
@@ -874,7 +946,7 @@ void ota_cloud_on_stm32_result(bool success, const char *filepath, void *ctx) {
             s_last_failed_version_code = (uint32_t) s_status.target_version_code;
             s_last_failed_ms = mg_millis();
         }
-        s_status.pending_flash = access(OTA_FINAL_PATH, F_OK) == 0;
+        s_status.pending_flash = file_exists(OTA_FINAL_PATH);
         (void) save_cfg_locked();
     }
     unlock_ctx();

@@ -1,0 +1,12 @@
+dependencies:
+  idf: "5.5.4"
+  gateway_storage:
+    path: ../gateway_storage
+  gateway_wifi:
+    path: ../gateway_wifi
+  gateway_web:
+    path: ../gateway_web
+  ota_cloud:
+    path: ../ota_cloud
+  stm32_ota:
+    path: ../stm32_ota
