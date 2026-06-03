@@ -8,8 +8,7 @@ extern TIM_HandleTypeDef htim1;
 void app_main_init(void) {
     // 1. Cấu hình Timer PWM Phase-Shifted
     uint32_t test_freq = 100000; // Cố định ở 100kHz
-    uint8_t test_duty = 40;      // Cố định 40
-    %
+    uint8_t test_duty = 40;      // Cố định 40%
     phase_pwm_start(&htim1, test_freq, test_duty, 100, NULL);
     
     // 2. Khởi tạo DWIN HMI

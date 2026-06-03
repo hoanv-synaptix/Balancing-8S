@@ -68,7 +68,7 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
-  SCB->VTOR = FLASH_BASE | 0x4000;
+  
   /* USER CODE END 1 */
 
   /* MCU Configuration--------------------------------------------------------*/

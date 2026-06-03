@@ -244,6 +244,7 @@ void Bootloader_JumpToApplication(void)
         NVIC->ICPR[i] = 0xFFFFFFFFu;
     }
 
+    HAL_RCC_DeInit();
     HAL_DeInit();
 
     SCB->VTOR = APP_ADDRESS;

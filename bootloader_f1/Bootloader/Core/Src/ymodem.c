@@ -12,8 +12,8 @@
 
 #include <stdbool.h>
 
-extern UART_HandleTypeDef huart3;
-#define YMODEM_UART &huart3
+extern UART_HandleTypeDef huart2;
+#define YMODEM_UART &huart2
 
 /* Private functions */
 static uint16_t UpdateCRC16(uint16_t crcIn, uint8_t byte)
@@ -191,7 +191,9 @@ int32_t Ymodem_Receive(uint32_t flash_destination, uint32_t max_size, uint32_t *
         
         while ((file_done == 0) && (errors < MAX_ERRORS))
         {
-            Send_Byte(CRC16);
+            if (session_begin == 0) {
+                Send_Byte(CRC16);
+            }
             uint32_t res = Receive_Packet(packet_data, &packet_length, 1000);
             
             if (res == 0)

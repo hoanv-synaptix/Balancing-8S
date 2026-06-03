@@ -45,8 +45,9 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
-    User/App/app_main.c
-    User/Libs/phase_pwm/phase_pwm_control.c
+    "User/App/app_main.c"
+    "User/Libs/stm32_ota_client/stm32_ota_client.c"
+    "User/Libs/phase_pwm/phase_pwm_control.c"
     User/Libs/phase_pwm/phase_pwm_calc.c
     User/Libs/dwin_hmi/dwin.c
     User/Libs/dwin_hmi/dwin_itf.c
@@ -58,6 +59,7 @@ target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
     User/App
     User/Libs/phase_pwm
     User/Libs/dwin_hmi
+    User/Libs/stm32_ota_client
 )
 
 # Add project symbols (macros)
@@ -76,6 +78,9 @@ target_link_libraries(${CMAKE_PROJECT_NAME}
 
     # Add user defined libraries
 )
+
+# Remove the default linker script to avoid 'redeclaration of memory region' warnings
+string(REPLACE "-T \"${CMAKE_SOURCE_DIR}/STM32F103XX_FLASH.ld\"" "" CMAKE_EXE_LINKER_FLAGS "${CMAKE_EXE_LINKER_FLAGS}")
 
 target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
     -T${CMAKE_SOURCE_DIR}/STM32F103XX_FLASH_OTA.ld

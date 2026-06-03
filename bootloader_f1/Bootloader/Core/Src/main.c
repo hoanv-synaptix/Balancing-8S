@@ -94,7 +94,7 @@ int main(void)
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
   MX_DMA_Init();
-  MX_USART3_UART_Init();
+  MX_USART2_UART_Init();
   /* USER CODE BEGIN 2 */
 #ifdef BMS_PRODUCT_BUILD
   boot_safety_force_outputs_off();
@@ -102,17 +102,34 @@ int main(void)
 
   /* 
    * BOOTLOADER LOGIC 
-   * 1. Check for OTA updates via UART YMODEM
-   * 2. If no update, check if Application exists in Slot A
-   * 3. Jump to Application!
+   * 1. Check if OTA is requested via BKP_DR1 (Magic Word: 0x55AA)
+   * 2. If requested, clear the flag and start YMODEM receive.
+   * 3. If no update, check if Application exists in Slot A
+   * 4. Jump to Application!
    */
   
-  /* Wait for update file for a short duration or until update completes */
-  uint32_t received_size = 0u;
-  if (Ymodem_Receive(SLOT_B_ADDRESS, SLOT_B_SIZE, &received_size) == 0)
-  {
-      uint8_t update_status = Bootloader_CopySlotBToSlotA(received_size);
-      (void)update_status;
+  // Enable PWR and BKP clocks to access Backup Registers
+  __HAL_RCC_PWR_CLK_ENABLE();
+  __HAL_RCC_BKP_CLK_ENABLE();
+  
+  // Check if Magic Word 0x55AA is set
+  if (BKP->DR1 == 0x55AA) {
+      // Enable write access to Backup domain
+      HAL_PWR_EnableBkUpAccess();
+      
+      // Clear the magic word so it doesn't trigger again on next reboot
+      BKP->DR1 = 0;
+      
+      // Disable write access again
+      HAL_PWR_DisableBkUpAccess();
+      
+      /* Wait for update file for a short duration or until update completes */
+      uint32_t received_size = 0u;
+      if (Ymodem_Receive(SLOT_B_ADDRESS, SLOT_B_SIZE, &received_size) == 0)
+      {
+          uint8_t update_status = Bootloader_CopySlotBToSlotA(received_size);
+          (void)update_status;
+      }
   }
 
   if (Bootloader_CheckForApplication() == BL_OK)
