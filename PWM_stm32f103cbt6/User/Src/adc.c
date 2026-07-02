@@ -1,0 +1,248 @@
+#include "adc.h"
+#include "main.h"
+#include "bms_data.h"
+#include "hc595.h"
+#include "stm32f103xb.h"
+
+#define ADC1_NUM_CHANNELS  2
+
+/* ADC1 DMA scan: non-MUX channels only (no MUX routing during this scan).
+ *   index 0 = IN6 (PA6) → DCDC voltage
+ *   index 1 = IN4 (PA4) → onboard NTC */
+static const uint8_t adc1_channels[ADC1_NUM_CHANNELS] = {
+    6,   /* PA6 - DCDC voltage */
+    4    /* PA4 - onboard NTC */
+};
+
+static volatile bool adc_busy = false;
+
+/* VDD in microvolts — derived from VREFINT calibration at init. */
+static uint32_t g_adc_vdd_uv = ADC_VDD_DEFAULT_UV;
+
+/* MUX settling delay after switch before ADC conversion (microseconds).
+ * Spec: V_CELL rate = 10ms. Settling = 150μs gives plenty of margin. */
+#define ADC_MUX_SETTLE_US  150
+
+/* Blocking delay in microseconds using DWT cycle counter. */
+static void delay_us(uint32_t us) {
+    CoreDebug->DEMCR |= CoreDebug_DEMCR_TRCENA_Msk;
+    DWT->CYCCNT = 0;
+    DWT->CTRL  |= DWT_CTRL_CYCCNTENA_Msk;
+    uint32_t start = DWT->CYCCNT;
+    uint32_t ticks = us * (HAL_RCC_GetHCLKFreq() / 1000000UL);
+    while ((DWT->CYCCNT - start) < ticks) { /* spin */ }
+}
+
+/* Read a single ADC1 conversion on the given channel (software trigger, blocking).
+ * Must NOT be called while DMA is active.
+ * Uses direct register access for channel/samplerate configuration. */
+static uint16_t adc1_single_read(uint8_t channel) {
+    uint32_t prev_cr2 = ADC1->CR2;
+
+    /* Disable continuous mode, single conversion on target channel. */
+    ADC1->CR2 = (prev_cr2 & ~(ADC_CR2_CONT))
+                | ADC_CR2_ADON;
+
+    /* Set sample time: 239.5 cycles (~26.6μs at 9MHz ADCCLK, max on F1). */
+    if (channel < 10) {
+        ADC1->SMPR2 &= ~(7U << (channel * 3));
+        ADC1->SMPR2 |= (6U << (channel * 3)); /* 239.5 cycles = 0b110 */
+    }
+
+    /* Select channel as first and only rank. */
+    ADC1->SQR1 = 0;  /* L[3:0] = 0 → 1 conversion */
+
+    /* Clear SWSTART, set SWSTART to trigger. */
+    ADC1->CR2 &= ~ADC_CR2_SWSTART;
+    ADC1->CR2 |= ADC_CR2_SWSTART;
+
+    /* Poll for EOC. */
+    uint32_t deadline = DWT->CYCCNT + 500000UL; /* 500ms timeout */
+    while (!(ADC1->SR & ADC_SR_EOC)) {
+        if (DWT->CYCCNT > deadline) {
+            ADC1->CR2 = prev_cr2;
+            return 0;
+        }
+    }
+    uint16_t val = (uint16_t)(ADC1->DR & 0xFFF);
+
+    /* Restore CR2. */
+    ADC1->CR2 = prev_cr2;
+    return val;
+}
+
+/* File-scope handles — defined in main.c, externed here */
+extern ADC_HandleTypeDef hadc1;
+extern ADC_HandleTypeDef hadc2;
+extern DMA_HandleTypeDef hdma_adc1;
+
+void MX_ADC1_Init(void) {
+    __HAL_RCC_ADC1_CLK_ENABLE();
+
+    hadc1.Instance = ADC1;
+    hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    hadc1.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+    hadc1.Init.ScanConvMode = ADC_SCAN_ENABLE;
+    hadc1.Init.ContinuousConvMode = DISABLE;
+    hadc1.Init.NbrOfConversion = ADC1_NUM_CHANNELS;
+    if (HAL_ADC_Init(&hadc1) != HAL_OK) { while (1); }
+
+    /* ADC1 sample time: 239.5 cycles (~26.6μs at 9MHz ADCCLK, max on F1).
+     * Spec = 30μs; 239.5 cycles is the closest available (26.6μs @ DIV8). */
+    for (int i = 0; i < ADC1_NUM_CHANNELS; i++) {
+        ADC_ChannelConfTypeDef sConfig = {0};
+        sConfig.Channel = adc1_channels[i];
+        sConfig.Rank = i + 1;
+        sConfig.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+        if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK) { while (1); }
+    }
+}
+
+void MX_ADC2_Init(void) {
+    /* ADC2: PA7 (ADC2_IN1) — DCDC current sense.
+     * STM32F103 ADC2 has no DMA — software-triggered. */
+    __HAL_RCC_ADC2_CLK_ENABLE();
+
+    hadc2.Instance = ADC2;
+    hadc2.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    hadc2.Init.DataAlign = ADC_DATAALIGN_RIGHT;
+    hadc2.Init.ScanConvMode = ADC_SCAN_DISABLE;
+    hadc2.Init.ContinuousConvMode = DISABLE;
+    hadc2.Init.NbrOfConversion = 1;
+    if (HAL_ADC_Init(&hadc2) != HAL_OK) { while (1); }
+
+    ADC_ChannelConfTypeDef sConfig2 = {0};
+    sConfig2.Channel = ADC_CHANNEL_1;  /* PA7 = ADC2_IN1 */
+    sConfig2.Rank = 1;
+    /* Spec = 6.25μs; 55.5 cycles = 6.17μs @ 9MHz (Δ = 0.08μs). */
+    sConfig2.SamplingTime = ADC_SAMPLETIME_55CYCLES_5;
+    if (HAL_ADC_ConfigChannel(&hadc2, &sConfig2) != HAL_OK) { while (1); }
+}
+
+void MX_ADC1_DMA_Init(void) {
+    __HAL_RCC_DMA1_CLK_ENABLE();
+
+    hdma_adc1.Instance = DMA1_Channel1;
+    hdma_adc1.Init.Direction = DMA_PERIPH_TO_MEMORY;
+    hdma_adc1.Init.PeriphInc = DMA_PINC_DISABLE;
+    hdma_adc1.Init.MemInc = DMA_MINC_ENABLE;
+    hdma_adc1.Init.PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD;
+    hdma_adc1.Init.MemDataAlignment = DMA_MDATAALIGN_HALFWORD;
+    hdma_adc1.Init.Mode = DMA_NORMAL;
+    hdma_adc1.Init.Priority = DMA_PRIORITY_MEDIUM;
+    if (HAL_DMA_Init(&hdma_adc1) != HAL_OK) { while (1); }
+
+    __HAL_LINKDMA(&hadc1, DMA_Handle, hdma_adc1);
+}
+
+void adc_init(void) {
+    MX_ADC1_Init();
+    MX_ADC2_Init();
+    MX_ADC1_DMA_Init();
+
+    /* 1. HAL ADC Calibration — correct hardware offset error.
+     * Must be called after init but before any conversion.
+     * Calibration prereq: ADC must be disabled (handled by HAL). */
+    if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK) {
+        /* Calibration failure — continue but accuracy may be degraded */
+    }
+    if (HAL_ADCEx_Calibration_Start(&hadc2) != HAL_OK) {
+        /* Calibration failure — continue but accuracy may be degraded */
+    }
+
+    /* 2. VDD Calibration — measure actual VDD via internal 1.2V reference.
+     * On STM32F1, VREFINT is channel 17 on ADC1 only.
+     * Formula: VDD_actual = VREFINT × 4095 / VREFINT_raw */
+    uint32_t vrefint_raw = adc_read_vrefint();
+    if (vrefint_raw > 0) {
+        g_adc_vdd_uv = (uint32_t)((uint64_t)ADC_VREFINT_UV * ADC_RESOLUTION / vrefint_raw);
+    } else {
+        g_adc_vdd_uv = ADC_VDD_DEFAULT_UV;
+    }
+}
+
+/* Read VREFINT channel (ADC1 channel 17) — returns raw 12-bit ADC value.
+ * Must not be called while DMA scan is active. */
+uint32_t adc_read_vrefint(void) {
+    ADC_ChannelConfTypeDef sConfig = {0};
+    sConfig.Channel = ADC_CHANNEL_VREFINT;
+    sConfig.Rank = ADC_REGULAR_RANK_1;
+    sConfig.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+    if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK) return 0;
+
+    HAL_ADC_Start(&hadc1);
+    if (HAL_ADC_PollForConversion(&hadc1, 10) != HAL_OK) {
+        HAL_ADC_Stop(&hadc1);
+        return 0;
+    }
+    uint32_t val = HAL_ADC_GetValue(&hadc1);
+    HAL_ADC_Stop(&hadc1);
+    return val;
+}
+
+/* Get current VDD in microvolts (derived from VREFINT calibration). */
+uint32_t adc_get_vdd_uv(void) {
+    return g_adc_vdd_uv;
+}
+
+/* ------------------------------------------------------------------------- */
+/* MUX cycling — 8-cell scan via HC595 MUX routing                         */
+/* Per spec: V_CELL rate = 10ms, V_RC rate = 10ms                          */
+/* Reads: PB0 (V_CELL) + PB1 (V_RC) + PA5 (NTC) per cell                  */
+/* ------------------------------------------------------------------------- */
+
+/* ADC1 channels for MUX-bound reads */
+#define ADC_V_CHANNEL    8   /* PB0 - cell voltage via MUX */
+#define ADC_VR_CHANNEL   9   /* PB1 - cell resistance via MUX */
+#define ADC_NTC_CHANNEL  5   /* PA5 - external NTC bus via MUX */
+
+/* Forward declarations — defined in dcdc_voltage.c */
+extern void dcdc_voltage_stop(void);
+extern void dcdc_voltage_start(void);
+
+/* Scan all 8 cells sequentially via HC595 MUX.
+ * Per cell: read V_CELL (PB0) + V_RC (PB1) + NTC (PA5).
+ * Spec rates: V_CELL=10ms, V_RC=10ms. Called at 100ms tick → 10 samples averaged.
+ *
+ * IMPORTANT: stops the circular DCDC DMA before scanning and restarts after.
+ * This prevents the DCDC voltage monitor from triggering ADC conversions
+ * during MUX routing (which would read stale/wrong channels).
+ *
+ * Timing per cell:
+ *   HC595 sequence: 4 steps × 10ms = 40ms (per Excel BLC_sequence)
+ *   V_CELL settle:  10ms           (per Excel Cell_V sheet: 10ms sample rate)
+ *   3× ADC read:    ~75μs
+ *   Total:          ~50ms/cell → 8 cells ≈ 400ms
+ *
+ * Balancing EN bit and cell mask are preserved throughout. */
+void adc_scan_8cells(void) {
+    adc_busy = true;
+
+    /* Stop DCDC circular DMA to avoid ADC conflicts during MUX scan. */
+    dcdc_voltage_stop();
+
+    for (uint8_t i = 0; i < 8; i++) {
+        bool even_cell = (i % 2 == 0);
+
+        /* Route cell i via HC595 MUX (preserves balancing pattern).
+         * hc595_select_cell_mux() = 4 steps × 10ms = 40ms. */
+        hc595_select_cell_mux(i, even_cell);
+
+        /* Wait for V_CELL to settle (per Excel: 10ms sample rate). */
+        HAL_Delay(10);
+
+        /* Read V_CELL (PB0), V_RC (PB1), NTC (PA5). */
+        g_bms.adc_cell_voltage[i] = adc1_single_read(ADC_V_CHANNEL);
+        g_bms.adc_cell_vr[i]     = adc1_single_read(ADC_VR_CHANNEL);
+        g_bms.adc_external_ntc[i] = (int16_t)adc1_single_read(ADC_NTC_CHANNEL);
+
+        /* Disable MUX between cells to prevent ghost voltages. */
+        hc595_output_enable(false);
+        HAL_GPIO_WritePin(ANSW_nEN_GPIO_Port, ANSW_nEN_Pin, GPIO_PIN_SET);
+    }
+
+    /* Resume DCDC circular DMA. */
+    dcdc_voltage_start();
+
+    adc_busy = false;
+}
