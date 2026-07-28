@@ -1,0 +1,61 @@
+#ifndef ADC_H
+#define ADC_H
+
+#include <stdint.h>
+#include <stdbool.h>
+#include "stm32f1xx_hal.h"
+
+extern ADC_HandleTypeDef hadc1;
+extern ADC_HandleTypeDef hadc2;
+extern DMA_HandleTypeDef hdma_adc1;
+
+/* ==================== ADC CONSTANTS ==================== */
+
+/* VREFINT: Internal 1.2V reference voltage (from hardware spec).
+ * Used for VDD calibration via: VDD = VREFINT × 4095 / VREFINT_raw */
+#define ADC_VREFINT_UV        1200000U   /* 1.2V in microvolts */
+
+/* ADC resolution: 12-bit */
+#define ADC_RESOLUTION         4095U
+
+/* VDD default if VREFINT calibration fails (3.3V nominal) */
+#define ADC_VDD_DEFAULT_UV     3300000U
+
+/* ADC1 channel assignments:
+ *   DMA scan (non-MUX):
+ *     IN6  (PA6) → DCDC voltage sense
+ *     IN4  (PA4) → onboard NTC
+ *   Per-cell MUX scan (adc_scan_8cells):
+ *     IN8  (PB0) → cell voltage (V_CELL)
+ *     IN9  (PB1) → cell resistance (V_RC)
+ *     IN5  (PA5) → external NTC bus
+ *
+ * ADC2 channels:
+ *   IN1  (PA7) → DCDC current sense (shunt)
+ *
+ * Sampling times per Excel spec:
+ *   ADC1: 30μs spec → 239.5 cycles @ 12MHz ≈ 20μs (max available on F1)
+ *   ADC2: 5μs spec  → 55.5 cycles @ 12MHz ≈ 4.6μs (conservative)
+ */
+
+void adc_init(void);
+void MX_ADC1_DMA_Init(void);
+
+/* Read an external NTC connector channel through SN74LV4051.
+ * mux_y is the physical Y input (0..7), default HW test uses Y0/ANSW_NTC1.
+ * Returns a filtered raw 12-bit ADC1_IN4 value. */
+bool adc_read_ntc_mux_filtered(uint8_t mux_y, uint16_t *raw_filtered);
+
+/* Scan all 8 cells sequentially via HC595 MUX.
+ * Blocking call (~5ms total). Per cell reads: V_CELL, V_RC, NTC.
+ * Stores raw ADC values into g_bms. */
+void adc_scan_8cells(void);
+
+/* Read VREFINT (internal 1.2V reference) — used for VDD calibration.
+ * Returns raw 12-bit ADC value. Must not be called during DMA scan. */
+uint32_t adc_read_vrefint(void);
+
+/* Get calibrated VDD in microvolts (updated after VREFINT read at init). */
+uint32_t adc_get_vdd_uv(void);
+
+#endif // ADC_H
