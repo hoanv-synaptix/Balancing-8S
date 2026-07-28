@@ -156,12 +156,12 @@ pwm_status_t phase_pwm_set_duty(uint8_t duty_percent) {
         }
     }
 
+    /* CCR preload is enabled during configure(). Both values are committed
+     * by the next TIM1 update event; do not touch CEN, CCER or MOE here. */
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_1, pulse_ticks);
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_4,
                           (pulse_ticks == 0u) ? (half_period_ticks + 1u)
                                               : (half_period_ticks - pulse_ticks));
-
-    phase_pwm_gate_outputs_on(htim);
 
     return PWM_OK;
 }

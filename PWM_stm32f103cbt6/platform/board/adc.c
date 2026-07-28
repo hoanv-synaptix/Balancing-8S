@@ -3,6 +3,8 @@
 #include "bms_data.h"
 #include "stm32f103xb.h"
 
+#include <string.h>
+
 #define ADC1_NUM_CHANNELS  2
 #define ADC_NTC_MUX_CHANNEL  4U
 #define ADC_NTC_MUX_SAMPLE_COUNT  16U
@@ -18,12 +20,32 @@ static const uint8_t adc1_channels[ADC1_NUM_CHANNELS] = {
 
 static volatile bool adc_busy = false;
 
+typedef enum {
+    NTC_ACQ_IDLE = 0,
+    NTC_ACQ_SETTLING,
+    NTC_ACQ_CONVERTING
+} ntc_acq_state_t;
+
+typedef struct {
+    ntc_acq_state_t state;
+    uint8_t mux_y;
+    uint8_t sample_count;
+    uint32_t sum;
+    uint32_t deadline_ms;
+    uint16_t filtered[8];
+    bool filtered_valid[8];
+} ntc_acq_context_t;
+
+static ntc_acq_context_t s_ntc_acq;
+
 /* VDD in microvolts — derived from VREFINT calibration at init. */
 static uint32_t g_adc_vdd_uv = ADC_VDD_DEFAULT_UV;
 
 /* MUX settling delay after switch before ADC conversion (microseconds).
  * Spec: V_CELL rate = 10ms. Settling = 150μs gives plenty of margin. */
 #define ADC_MUX_SETTLE_US  500
+#define ADC_NTC_SETTLE_MS  1U
+#define ADC_NTC_CONVERSION_TIMEOUT_MS  2U
 
 /* Blocking delay in microseconds using DWT cycle counter. */
 static void delay_us(uint32_t us) {
@@ -186,6 +208,123 @@ uint32_t adc_read_vrefint(void) {
 /* Get current VDD in microvolts (derived from VREFINT calibration). */
 uint32_t adc_get_vdd_uv(void) {
     return g_adc_vdd_uv;
+}
+
+static void adc_ntc_configure_single_channel(void) {
+    ADC1->CR2 &= ~(ADC_CR2_CONT | ADC_CR2_EXTTRIG |
+                   ADC_CR2_EXTSEL | ADC_CR2_SWSTART);
+    ADC1->CR1 &= ~ADC_CR1_SCAN;
+    ADC1->SQR1 = 0u;
+    ADC1->SQR2 = 0u;
+    ADC1->SQR3 = ADC_NTC_MUX_CHANNEL;
+    ADC1->SMPR2 &= ~(7u << (ADC_NTC_MUX_CHANNEL * 3u));
+    ADC1->SMPR2 |= (6u << (ADC_NTC_MUX_CHANNEL * 3u));
+    ADC1->CR2 |= ADC_CR2_ADON;
+}
+
+static void adc_ntc_disable_mux(void) {
+    HAL_GPIO_WritePin(ANSW_nEN_GPIO_Port, ANSW_nEN_Pin, GPIO_PIN_SET);
+}
+
+static bool adc_ntc_deadline_reached(uint32_t now_ms, uint32_t deadline_ms) {
+    return ((int32_t)(now_ms - deadline_ms) >= 0);
+}
+
+bool adc_ntc_mux_init(void) {
+    memset(&s_ntc_acq, 0, sizeof(s_ntc_acq));
+    s_ntc_acq.state = NTC_ACQ_IDLE;
+    adc_ntc_disable_mux();
+    if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK) {
+        return false;
+    }
+    adc_ntc_configure_single_channel();
+    return true;
+}
+
+bool adc_ntc_mux_start(uint8_t mux_y) {
+    if ((mux_y >= 8u) || (s_ntc_acq.state != NTC_ACQ_IDLE)) {
+        return false;
+    }
+
+    /* Change the 4051 address while disabled, then enable the selected path. */
+    adc_ntc_disable_mux();
+    HAL_GPIO_WritePin(ANSW_A_IO_GPIO_Port, ANSW_A_IO_Pin,
+                      (mux_y & 0x01u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(ANSW_B_IO_GPIO_Port, ANSW_B_IO_Pin,
+                      (mux_y & 0x02u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(ANSW_C_IO_GPIO_Port, ANSW_C_IO_Pin,
+                      (mux_y & 0x04u) ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(ANSW_nEN_GPIO_Port, ANSW_nEN_Pin, GPIO_PIN_RESET);
+
+    s_ntc_acq.mux_y = mux_y;
+    s_ntc_acq.sample_count = 0u;
+    s_ntc_acq.sum = 0u;
+    s_ntc_acq.deadline_ms = HAL_GetTick() + ADC_NTC_SETTLE_MS;
+    s_ntc_acq.state = NTC_ACQ_SETTLING;
+    return true;
+}
+
+bool adc_ntc_mux_is_busy(void) {
+    return s_ntc_acq.state != NTC_ACQ_IDLE;
+}
+
+adc_ntc_mux_status_t adc_ntc_mux_process(uint16_t *raw_filtered) {
+    if (raw_filtered == NULL) {
+        return ADC_NTC_MUX_ERROR;
+    }
+
+    const uint32_t now_ms = HAL_GetTick();
+    if (s_ntc_acq.state == NTC_ACQ_IDLE) {
+        return ADC_NTC_MUX_IDLE;
+    }
+
+    if ((s_ntc_acq.state == NTC_ACQ_SETTLING) &&
+        adc_ntc_deadline_reached(now_ms, s_ntc_acq.deadline_ms)) {
+        ADC1->SR &= ~ADC_SR_EOC;
+        ADC1->CR2 |= ADC_CR2_SWSTART;
+        s_ntc_acq.deadline_ms = now_ms + ADC_NTC_CONVERSION_TIMEOUT_MS;
+        s_ntc_acq.state = NTC_ACQ_CONVERTING;
+    }
+
+    if (s_ntc_acq.state != NTC_ACQ_CONVERTING) {
+        return ADC_NTC_MUX_BUSY;
+    }
+
+    if ((ADC1->SR & ADC_SR_EOC) == 0u) {
+        if (adc_ntc_deadline_reached(now_ms, s_ntc_acq.deadline_ms)) {
+            adc_ntc_disable_mux();
+            s_ntc_acq.state = NTC_ACQ_IDLE;
+            return ADC_NTC_MUX_ERROR;
+        }
+        return ADC_NTC_MUX_BUSY;
+    }
+
+    s_ntc_acq.sum += (ADC1->DR & ADC_RESOLUTION);
+    s_ntc_acq.sample_count++;
+
+    if (s_ntc_acq.sample_count < ADC_NTC_MUX_SAMPLE_COUNT) {
+        ADC1->SR &= ~ADC_SR_EOC;
+        ADC1->CR2 |= ADC_CR2_SWSTART;
+        s_ntc_acq.deadline_ms = now_ms + ADC_NTC_CONVERSION_TIMEOUT_MS;
+        return ADC_NTC_MUX_BUSY;
+    }
+
+    const uint16_t avg = (uint16_t)(s_ntc_acq.sum / ADC_NTC_MUX_SAMPLE_COUNT);
+    uint16_t filtered = avg;
+    if (s_ntc_acq.filtered_valid[s_ntc_acq.mux_y]) {
+        const int32_t delta = (int32_t)avg -
+                              (int32_t)s_ntc_acq.filtered[s_ntc_acq.mux_y];
+        filtered = (uint16_t)((int32_t)s_ntc_acq.filtered[s_ntc_acq.mux_y] +
+                              (delta >> ADC_NTC_MUX_FILTER_SHIFT));
+    } else {
+        s_ntc_acq.filtered_valid[s_ntc_acq.mux_y] = true;
+    }
+
+    s_ntc_acq.filtered[s_ntc_acq.mux_y] = filtered;
+    *raw_filtered = filtered;
+    adc_ntc_disable_mux();
+    s_ntc_acq.state = NTC_ACQ_IDLE;
+    return ADC_NTC_MUX_READY;
 }
 
 bool adc_read_ntc_mux_filtered(uint8_t mux_y, uint16_t *raw_filtered) {

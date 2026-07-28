@@ -46,6 +46,19 @@ void MX_ADC1_DMA_Init(void);
  * Returns a filtered raw 12-bit ADC1_IN4 value. */
 bool adc_read_ntc_mux_filtered(uint8_t mux_y, uint16_t *raw_filtered);
 
+typedef enum {
+    ADC_NTC_MUX_IDLE = 0,
+    ADC_NTC_MUX_BUSY,
+    ADC_NTC_MUX_READY,
+    ADC_NTC_MUX_ERROR
+} adc_ntc_mux_status_t;
+
+/* Non-blocking HW-test acquisition for one SN74LV4051 channel. */
+bool adc_ntc_mux_init(void);
+bool adc_ntc_mux_start(uint8_t mux_y);
+adc_ntc_mux_status_t adc_ntc_mux_process(uint16_t *raw_filtered);
+bool adc_ntc_mux_is_busy(void);
+
 /* Scan all 8 cells sequentially via HC595 MUX.
  * Blocking call (~5ms total). Per cell reads: V_CELL, V_RC, NTC.
  * Stores raw ADC values into g_bms. */
