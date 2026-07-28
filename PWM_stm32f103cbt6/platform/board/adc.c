@@ -281,7 +281,9 @@ adc_ntc_mux_status_t adc_ntc_mux_process(uint16_t *raw_filtered) {
     if ((s_ntc_acq.state == NTC_ACQ_SETTLING) &&
         adc_ntc_deadline_reached(now_ms, s_ntc_acq.deadline_ms)) {
         ADC1->SR &= ~ADC_SR_EOC;
-        ADC1->CR2 |= ADC_CR2_SWSTART;
+        /* STM32F1 requires EXTTRIG together with SWSTART for a software
+         * regular conversion. */
+        ADC1->CR2 |= ADC_CR2_EXTTRIG | ADC_CR2_SWSTART;
         s_ntc_acq.deadline_ms = now_ms + ADC_NTC_CONVERSION_TIMEOUT_MS;
         s_ntc_acq.state = NTC_ACQ_CONVERTING;
     }
@@ -304,7 +306,7 @@ adc_ntc_mux_status_t adc_ntc_mux_process(uint16_t *raw_filtered) {
 
     if (s_ntc_acq.sample_count < ADC_NTC_MUX_SAMPLE_COUNT) {
         ADC1->SR &= ~ADC_SR_EOC;
-        ADC1->CR2 |= ADC_CR2_SWSTART;
+        ADC1->CR2 |= ADC_CR2_EXTTRIG | ADC_CR2_SWSTART;
         s_ntc_acq.deadline_ms = now_ms + ADC_NTC_CONVERSION_TIMEOUT_MS;
         return ADC_NTC_MUX_BUSY;
     }
