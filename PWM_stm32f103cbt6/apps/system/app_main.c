@@ -5,6 +5,17 @@
 #include "phase_pwm.h"
 #include "logger.h"
 #include "adc.h"
+#include "blc_service.h"
+#include "blc_control.h"
+#include "blc_uart_control.h"
+
+#ifndef BLC_SYSTEM_TEST_ENABLED
+#define BLC_SYSTEM_TEST_ENABLED 0
+#endif
+
+#ifndef BLC_CONTROL_ENABLED
+#define BLC_CONTROL_ENABLED 1
+#endif
 
 volatile bms_data_t g_bms = {0};
 volatile uint32_t g_tick_10ms = 0;
@@ -21,13 +32,97 @@ volatile uint32_t g_tick_1s = 0;
 #define HW_TEST_ADC_PERIOD_MS 2U
 #define HW_TEST_LOG_PERIOD_MS 500U
 
+#if !BLC_CONTROL_ENABLED
 static uint8_t s_phase_pwm_duty;
 static uint16_t s_pot_raw;
 static uint32_t s_last_adc_start_ms;
 static uint32_t s_last_log_ms;
 static uint32_t s_adc_error_count;
 static bool s_adc_enabled;
+#endif
 
+#if BLC_SYSTEM_TEST_ENABLED
+typedef enum
+{
+    BLC_SYS_TEST_WAIT_START = 0,
+    BLC_SYS_TEST_RUNNING,
+    BLC_SYS_TEST_WAIT_IDLE
+} blc_system_test_state_t;
+
+#define BLC_SYS_TEST_START_DELAY_MS  1000u
+#define BLC_SYS_TEST_RUN_TIME_MS     2000u
+
+static blc_system_test_state_t s_blc_system_test_state;
+static uint8_t s_blc_system_test_cell;
+static uint32_t s_blc_system_test_state_ms;
+
+static void blc_system_test_process(uint32_t now_ms)
+{
+    const BLC_HandleTypeDef *blc = BLC_Service_GetHandle();
+
+    if (blc == NULL) {
+        return;
+    }
+
+    switch (s_blc_system_test_state) {
+    case BLC_SYS_TEST_WAIT_START:
+        if (BLC_IsIdle(blc) &&
+            ((uint32_t)(now_ms - s_blc_system_test_state_ms) >=
+             BLC_SYS_TEST_START_DELAY_MS)) {
+            if (BLC_Service_StartCell(s_blc_system_test_cell) == BLC_OK) {
+                LOGI("BLC_TEST", "start cell=%u\r\n",
+                     (unsigned)s_blc_system_test_cell);
+                s_blc_system_test_state = BLC_SYS_TEST_RUNNING;
+                s_blc_system_test_state_ms = now_ms;
+            } else {
+                LOGE("BLC_TEST", "start cell=%u failed\r\n",
+                     (unsigned)s_blc_system_test_cell);
+                s_blc_system_test_state_ms = now_ms;
+            }
+        }
+        break;
+
+    case BLC_SYS_TEST_RUNNING:
+        if (BLC_IsBalancing(blc) &&
+            ((uint32_t)(now_ms - s_blc_system_test_state_ms) >=
+             BLC_SYS_TEST_RUN_TIME_MS)) {
+            if (BLC_Service_Stop() == BLC_OK) {
+                LOGI("BLC_TEST", "stop cell=%u\r\n",
+                     (unsigned)s_blc_system_test_cell);
+                s_blc_system_test_state = BLC_SYS_TEST_WAIT_IDLE;
+                s_blc_system_test_state_ms = now_ms;
+            } else {
+                BLC_Service_ForceSafeState();
+                LOGE("BLC_TEST", "stop cell=%u failed\r\n",
+                     (unsigned)s_blc_system_test_cell);
+                s_blc_system_test_state = BLC_SYS_TEST_WAIT_START;
+                s_blc_system_test_state_ms = now_ms;
+            }
+        }
+        break;
+
+    case BLC_SYS_TEST_WAIT_IDLE:
+        if (BLC_IsIdle(blc)) {
+            s_blc_system_test_cell++;
+            if (s_blc_system_test_cell > 8u) {
+                s_blc_system_test_cell = 1u;
+            }
+            s_blc_system_test_state = BLC_SYS_TEST_WAIT_START;
+            s_blc_system_test_state_ms = now_ms;
+        }
+        break;
+
+    default:
+        BLC_Service_ForceSafeState();
+        s_blc_system_test_cell = 1u;
+        s_blc_system_test_state = BLC_SYS_TEST_WAIT_START;
+        s_blc_system_test_state_ms = now_ms;
+        break;
+    }
+}
+#endif
+
+#if !BLC_CONTROL_ENABLED
 static uint8_t hw_test_map_adc_to_duty(uint16_t raw) {
     if (raw <= HW_TEST_ADC_RAW_MIN) {
         return 0u;
@@ -40,6 +135,7 @@ static uint8_t hw_test_map_adc_to_duty(uint16_t raw) {
     const uint32_t offset = raw - HW_TEST_ADC_RAW_MIN;
     return (uint8_t)((offset * HW_TEST_MAX_DUTY + (span / 2u)) / span);
 }
+#endif
 
 void app_main_init(void)
 {
@@ -48,38 +144,61 @@ void app_main_init(void)
     }
     LOGI("APP", "logger ready\r\n");
 
+#if BLC_CONTROL_ENABLED
+    /* ADC1_IN8 is owned by the BLC cell scan. The old NTC HW-test mux must
+     * not reconfigure ADC1 while a cell route is selected. */
+#else
     s_adc_enabled = adc_ntc_mux_init();
     if (!s_adc_enabled) {
         LOGW("ADC", "NTC mux init failed, using startup duty\r\n");
     }
+#endif
 
     if (chg_pump_init() != PWM_OK) {
         LOGE("CHG_PUMP", "init failed\r\n");
         Error_Handler();
     }
+    LOGI("APP", "charge pump initialized\r\n");
     if (chg_pump_configure(200000U, 50U) != PWM_OK) {
         LOGE("CHG_PUMP", "configure failed\r\n");
         Error_Handler();
     }
+    LOGI("APP", "charge pump configured\r\n");
     if (chg_pump_start() != PWM_OK) {
         LOGE("CHG_PUMP", "start failed\r\n");
         Error_Handler();
     }
+    LOGI("APP", "charge pump started\r\n");
 
     if (phase_pwm_init() != PWM_OK) {
         LOGE("PHASE_PWM", "init failed\r\n");
         Error_Handler();
     }
+    LOGI("APP", "phase pwm initialized\r\n");
     if (phase_pwm_configure(HW_TEST_PWM_FREQ_HZ, HW_TEST_STARTUP_DUTY,
                             HW_TEST_PWM_DEADTIME) != PWM_OK) {
         LOGE("PHASE_PWM", "configure failed\r\n");
         Error_Handler();
     }
-    if (phase_pwm_start() != PWM_OK) {
-        LOGE("PHASE_PWM", "start failed\r\n");
+    LOGI("APP", "phase pwm configured\r\n");
+    if (BLC_Service_Init() != BLC_OK) {
+        LOGE("BLC", "HC595/route init failed\r\n");
         Error_Handler();
     }
+    LOGI("APP", "blc service initialized\r\n");
 
+#if BLC_SYSTEM_TEST_ENABLED
+    s_blc_system_test_cell = 1u;
+    s_blc_system_test_state = BLC_SYS_TEST_WAIT_START;
+    s_blc_system_test_state_ms = HAL_GetTick();
+#endif
+
+#if BLC_CONTROL_ENABLED
+    BLC_Control_Init();
+    LOGI("APP", "blc control started\r\n");
+#endif
+
+#if !BLC_CONTROL_ENABLED
     s_phase_pwm_duty = HW_TEST_STARTUP_DUTY;
     s_last_adc_start_ms = HAL_GetTick();
     LOGI("HWTEST", "adc Y%u -> pwm=%uHz duty=0..%u%% raw=0..%u\r\n",
@@ -87,11 +206,21 @@ void app_main_init(void)
          (unsigned)HW_TEST_PWM_FREQ_HZ,
          (unsigned)HW_TEST_MAX_DUTY,
          (unsigned)HW_TEST_ADC_RAW_MAX);
+#endif
 }
 
 void app_main_loop(void)
 {
     const uint32_t now_ms = HAL_GetTick();
+    BLC_Service_Process(now_ms);
+    BLC_UartControl_Process();
+#if BLC_CONTROL_ENABLED
+    BLC_Control_Process(now_ms);
+#endif
+#if BLC_SYSTEM_TEST_ENABLED
+    blc_system_test_process(now_ms);
+#endif
+#if !BLC_CONTROL_ENABLED
     uint16_t raw_filtered = 0u;
     const adc_ntc_mux_status_t adc_status = s_adc_enabled
         ? adc_ntc_mux_process(&raw_filtered)
@@ -123,6 +252,7 @@ void app_main_loop(void)
              (unsigned long)s_adc_error_count);
         s_last_log_ms = now_ms;
     }
+#endif
 
     bms_iwdg_refresh();
 }

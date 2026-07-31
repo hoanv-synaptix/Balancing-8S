@@ -1,0 +1,22 @@
+$ErrorActionPreference = 'Stop'
+
+$root = Resolve-Path (Join-Path $PSScriptRoot '..\..')
+$out = Join-Path $PSScriptRoot 'blc_hc595_tests.exe'
+$gcc = (Get-Command gcc).Source
+
+& $gcc `
+    '-std=c11' '-Wall' '-Wextra' '-Werror' `
+    "-I$PSScriptRoot\host_hal" `
+    "-I$root\drivers\hc595" `
+    "-I$root\services\measurement" `
+    "-I$root\services\logging" `
+    "$PSScriptRoot\test_blc_hc595.c" `
+    "$root\services\measurement\blc_hc595_adapter.c" `
+    "$root\services\measurement\blc_route.c" `
+    "$root\services\measurement\blc_control_eval.c" `
+    '-o' $out
+
+& $out
+if ($LASTEXITCODE -ne 0) {
+    throw "BLC/HC595 host tests failed with exit code $LASTEXITCODE"
+}

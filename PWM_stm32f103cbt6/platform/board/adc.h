@@ -64,6 +64,23 @@ bool adc_ntc_mux_is_busy(void);
  * Stores raw ADC values into g_bms. */
 void adc_scan_8cells(void);
 
+/* Read the currently selected cell route on ADC1_IN8 (PB0).
+ * The caller owns cell selection through the BLC route service. */
+bool adc_read_selected_cell_raw(uint16_t *raw_value);
+
+typedef enum
+{
+    ADC_CELL_IDLE = 0,
+    ADC_CELL_START,
+    ADC_CELL_CONVERTING,
+    ADC_CELL_COMPLETE,
+    ADC_CELL_ERROR
+} ADC_CellScanStatus_t;
+
+bool ADC_CellScanStart(void);
+ADC_CellScanStatus_t ADC_CellScanProcess(uint16_t *raw_value);
+bool ADC_CellScanIsBusy(void);
+
 /* Read VREFINT (internal 1.2V reference) — used for VDD calibration.
  * Returns raw 12-bit ADC value. Must not be called during DMA scan. */
 uint32_t adc_read_vrefint(void);

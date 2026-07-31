@@ -1,0 +1,16 @@
+#ifndef BLC_SERVICE_H
+#define BLC_SERVICE_H
+
+#include "blc_route.h"
+#include <stdint.h>
+
+BLC_Result_t BLC_Service_Init(void);
+void BLC_Service_Process(uint32_t now_ms);
+BLC_Result_t BLC_Service_StartCell(uint8_t target_cell);
+BLC_Result_t BLC_Service_SelectCellForMeasurement(uint8_t target_cell);
+BLC_Result_t BLC_Service_ClearMeasurementRoute(void);
+BLC_Result_t BLC_Service_Stop(void);
+void BLC_Service_ForceSafeState(void);
+const BLC_HandleTypeDef *BLC_Service_GetHandle(void);
+
+#endif /* BLC_SERVICE_H */

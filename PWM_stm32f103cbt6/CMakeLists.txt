@@ -42,31 +42,55 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user defined library search paths
 )
 
+file(GLOB_RECURSE USER_SOURCES CONFIGURE_DEPENDS
+    "apps/*.c"
+    "services/*.c"
+    "drivers/*.c"
+    "platform/*.c"
+)
+list(FILTER USER_SOURCES EXCLUDE REGEX "[Dd]rivers/STM32F1xx_HAL_Driver")
+list(FILTER USER_SOURCES EXCLUDE REGEX "[Dd]rivers/CMSIS")
+# CubeMX owns HAL SPI MSP hooks in Core/Src/stm32f1xx_hal_msp.c.
+list(FILTER USER_SOURCES EXCLUDE REGEX "platform/board/spi_msp\\.c$")
+
 # Add sources to executable
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
-    User/App/app_main.c
-    User/Libs/phase_pwm/phase_pwm_calc.c
-    User/Libs/phase_pwm/phase_pwm_control.c
-    User/Libs/dwin_hmi/dwin.c
-    User/Libs/dwin_hmi/dwin_itf.c
+    ${USER_SOURCES}
 )
 
 # Add include paths
 target_include_directories(${CMAKE_PROJECT_NAME} PRIVATE
-    User/App
-    User/Libs/phase_pwm
-    User/Libs/dwin_hmi
+    ${CMAKE_CURRENT_SOURCE_DIR}
+    apps/system
+    apps/balancing
+    apps/fct
+    apps/engineering
+    services/measurement
+    services/energy_transfer
+    services/blc_routing
+    services/safety
+    services/communication
+    services/logging
+    services/diagnostics
+    services/configuration
+    drivers/adc
+    drivers/pwm
+    drivers/hc595
+    drivers/ntc_mux
+    drivers/flash
+    drivers/uart
+    drivers/rs485
+    drivers/relay
+    drivers/board_io
+    platform/stm32f1xx_hal
+    platform/startup
+    platform/linker
+    platform/board
 )
 
 # Add project symbols (macros)
 target_compile_definitions(${CMAKE_PROJECT_NAME} PRIVATE
     USER_VECT_TAB_ADDRESS
-    VECT_TAB_OFFSET=0x00004000U
-)
-
-# Override CubeMX linker script with our custom OTA linker script
-target_link_options(${CMAKE_PROJECT_NAME} PRIVATE
-    -T "${CMAKE_CURRENT_SOURCE_DIR}/STM32F103XX_FLASH_OTA.ld"
 )
 
 # Remove wrong libob.a library dependency when using cpp files

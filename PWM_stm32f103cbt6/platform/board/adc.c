@@ -1,9 +1,14 @@
 #include "adc.h"
 #include "main.h"
 #include "bms_data.h"
+#include "logger.h"
 #include "stm32f103xb.h"
 
 #include <string.h>
+
+extern ADC_HandleTypeDef hadc1;
+extern ADC_HandleTypeDef hadc2;
+extern DMA_HandleTypeDef hdma_adc1;
 
 #define ADC1_NUM_CHANNELS  2
 #define ADC_NTC_MUX_CHANNEL  4U
@@ -60,8 +65,13 @@ static void delay_us(uint32_t us) {
 /* Read a single ADC1 conversion on the given channel (software trigger, blocking).
  * Must NOT be called while DMA is active.
  * Uses direct register access for channel/samplerate configuration. */
-static uint16_t adc1_single_read(uint8_t channel) {
+static bool __attribute__((unused)) adc1_direct_read_checked(uint8_t channel,
+                                                              uint16_t *value) {
     uint32_t prev_cr2 = ADC1->CR2;
+
+    if (value == NULL) {
+        return false;
+    }
 
     /* Disable continuous mode, single conversion on target channel. */
     ADC1->CR2 = (prev_cr2 & ~(ADC_CR2_CONT))
@@ -77,23 +87,68 @@ static uint16_t adc1_single_read(uint8_t channel) {
     ADC1->SQR1 = 0;
     ADC1->SQR3 = channel;
 
-    /* Clear SWSTART, set SWSTART to trigger. */
+    /* Clear EOC and trigger a software conversion. On STM32F1, EXTTRIG must
+     * be enabled together with SWSTART for this path. */
+    ADC1->SR &= ~ADC_SR_EOC;
     ADC1->CR2 &= ~ADC_CR2_SWSTART;
-    ADC1->CR2 |= ADC_CR2_SWSTART;
+    ADC1->CR2 |= ADC_CR2_EXTTRIG | ADC_CR2_SWSTART;
 
     /* Poll for EOC. */
-    uint32_t deadline = DWT->CYCCNT + 500000UL; /* 500ms timeout */
+    const uint32_t deadline_ms = HAL_GetTick() + 5u;
     while (!(ADC1->SR & ADC_SR_EOC)) {
-        if (DWT->CYCCNT > deadline) {
+        if ((int32_t)(HAL_GetTick() - deadline_ms) >= 0) {
             ADC1->CR2 = prev_cr2;
-            return 0;
+            return false;
         }
     }
-    uint16_t val = (uint16_t)(ADC1->DR & 0xFFF);
+    *value = (uint16_t)(ADC1->DR & 0xFFF);
 
     /* Restore CR2. */
     ADC1->CR2 = prev_cr2;
-    return val;
+    return true;
+}
+
+static bool adc1_single_read_checked(uint8_t channel, uint16_t *value)
+{
+    ADC_ChannelConfTypeDef config = {0};
+
+    if (value == NULL) {
+        return false;
+    }
+
+    config.Channel = channel;
+    config.Rank = ADC_REGULAR_RANK_1;
+    config.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+    if (HAL_ADC_ConfigChannel(&hadc1, &config) != HAL_OK) {
+        LOGE("ADC", "cell channel config failed ch=%u\r\n", (unsigned)channel);
+        return false;
+    }
+
+    /* Force one conversion although CubeMX configured a multi-channel scan. */
+    ADC1->CR1 &= ~ADC_CR1_SCAN;
+    ADC1->SQR1 = 0u;
+    ADC1->SQR3 = channel;
+
+    if (HAL_ADC_Start(&hadc1) != HAL_OK) {
+        LOGE("ADC", "cell conversion start failed ch=%u\r\n", (unsigned)channel);
+        return false;
+    }
+    if (HAL_ADC_PollForConversion(&hadc1, 5u) != HAL_OK) {
+        (void)HAL_ADC_Stop(&hadc1);
+        LOGE("ADC", "cell conversion timeout ch=%u SR=0x%08lx\r\n",
+             (unsigned)channel, (unsigned long)ADC1->SR);
+        return false;
+    }
+
+    *value = (uint16_t)HAL_ADC_GetValue(&hadc1);
+    (void)HAL_ADC_Stop(&hadc1);
+    return true;
+}
+
+static uint16_t adc1_single_read(uint8_t channel) {
+    uint16_t value = 0u;
+    (void)adc1_single_read_checked(channel, &value);
+    return value;
 }
 
 /* File-scope handles — defined in main.c, externed here */
@@ -430,4 +485,78 @@ void adc_scan_8cells(void) {
     dcdc_voltage_start();
 
     adc_busy = false;
+}
+
+bool adc_read_selected_cell_raw(uint16_t *raw_value)
+{
+    uint32_t sum = 0u;
+    uint16_t sample;
+
+    if (raw_value == NULL) {
+        return false;
+    }
+
+    /* Eight samples give a small amount of averaging without blocking the
+     * 10 ms route-settle state for a meaningful amount of time. */
+    for (uint8_t i = 0u; i < 8u; i++) {
+        if (!adc1_single_read_checked(ADC_V_CHANNEL, &sample)) {
+            return false;
+        }
+        sum += sample;
+    }
+
+    *raw_value = (uint16_t)(sum / 8u);
+    return true;
+}
+
+static ADC_CellScanStatus_t s_cell_scan_status = ADC_CELL_IDLE;
+static uint8_t s_cell_scan_count;
+static uint32_t s_cell_scan_sum;
+
+bool ADC_CellScanStart(void)
+{
+    if (s_cell_scan_status != ADC_CELL_IDLE) {
+        return false;
+    }
+
+    s_cell_scan_count = 0u;
+    s_cell_scan_sum = 0u;
+    s_cell_scan_status = ADC_CELL_CONVERTING;
+    return true;
+}
+
+ADC_CellScanStatus_t ADC_CellScanProcess(uint16_t *raw_value)
+{
+    uint16_t sample;
+
+    if (raw_value == NULL) {
+        s_cell_scan_status = ADC_CELL_ERROR;
+        return s_cell_scan_status;
+    }
+    if (s_cell_scan_status == ADC_CELL_IDLE ||
+        s_cell_scan_status == ADC_CELL_COMPLETE ||
+        s_cell_scan_status == ADC_CELL_ERROR) {
+        return s_cell_scan_status;
+    }
+
+    if (!adc1_single_read_checked(ADC_V_CHANNEL, &sample)) {
+        s_cell_scan_status = ADC_CELL_ERROR;
+        return s_cell_scan_status;
+    }
+
+    s_cell_scan_sum += sample;
+    s_cell_scan_count++;
+    if (s_cell_scan_count < 8u) {
+        return ADC_CELL_CONVERTING;
+    }
+
+    *raw_value = (uint16_t)(s_cell_scan_sum / 8u);
+    s_cell_scan_status = ADC_CELL_COMPLETE;
+    s_cell_scan_status = ADC_CELL_IDLE;
+    return ADC_CELL_COMPLETE;
+}
+
+bool ADC_CellScanIsBusy(void)
+{
+    return s_cell_scan_status == ADC_CELL_CONVERTING;
 }
