@@ -11,20 +11,28 @@ void BLC_UartControl_Process(void)
 
     for (uint16_t i = 0u; i < count; i++) {
         const uint8_t byte = buffer[i];
-        uint8_t cell = 0u;
+        uint8_t channel = 0u;
 
         if ((byte >= (uint8_t)'1') && (byte <= (uint8_t)'8')) {
-            cell = (uint8_t)(byte - (uint8_t)'0');
-        } else if ((byte >= 1u) && (byte <= 8u)) {
-            cell = byte;
+            channel = (uint8_t)(byte - (uint8_t)'0');
+        } else if (byte == (uint8_t)'0') {
+            if (BLC_Control_RequestMeasurementStop()) {
+                LOGI("BLC", "UART measurement stop\r\n");
+            } else {
+                LOGW("BLC", "UART stop rejected\r\n");
+            }
         } else {
             continue; /* ignore CR/LF, spaces and unsupported commands */
         }
 
-        if (BLC_Control_RequestRouteTestCell(cell)) {
-            LOGI("BLC", "UART request Cell%u\r\n", (unsigned)cell);
-        } else {
-            LOGW("BLC", "UART invalid cell=%u\r\n", (unsigned)cell);
+        if (channel != 0u) {
+            if (BLC_Control_RequestMeasurementCell(channel)) {
+                LOGI("BLC", "UART measurement request channel=%u\r\n",
+                     (unsigned)channel);
+            } else {
+                LOGW("BLC", "measurement busy active_channel=%u\r\n",
+                     (unsigned)BLC_Control_GetState()->measurement_channel);
+            }
         }
     }
 }

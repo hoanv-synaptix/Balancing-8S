@@ -194,6 +194,12 @@ static BLC_Result_t blc_write(BLC_HandleTypeDef *ctx, uint16_t logical_value)
         return BLC_INVALID_ARGUMENT;
     }
 
+    /* TIM2/DMA is the sole HC595 owner while a timed route is active. */
+    if (ctx->timed_sequence_active ||
+        HC595_IsBusy(ctx->driver->driver)) {
+        return BLC_BUSY;
+    }
+
     valid = BLC_ValidateOutput(ctx, logical_value);
     if (valid != BLC_OK) {
         blc_enter_fault(ctx, ctx->fault_reason);
@@ -577,13 +583,15 @@ BLC_Result_t BLC_ClearMeasurementRoute(BLC_HandleTypeDef *ctx)
     }
 
     const uint16_t sequence[] = {
+        (uint16_t)(ctx->route.low_selector | ctx->route.cell_taps |
+                   ctx->route.high_selector),
         (uint16_t)(ctx->route.low_selector | ctx->route.cell_taps),
         ctx->route.low_selector,
         BLC_LOGICAL_IDLE
     };
     ctx->measurement_route_ready = false;
     ctx->state = BLC_STATE_CLEAR_ENABLE;
-    return blc_start_timed_sequence(ctx, sequence, 3u, true);
+    return blc_start_timed_sequence(ctx, sequence, 4u, true);
 }
 
 bool BLC_IsMeasurementRouteReady(const BLC_HandleTypeDef *ctx)
@@ -627,6 +635,12 @@ void BLC_Process(BLC_HandleTypeDef *ctx, uint32_t now_ms)
     uint16_t value;
 
     if (ctx == NULL) {
+        return;
+    }
+
+    /* Do not let the legacy polling FSM insert synchronous latches into a
+     * StartCell or measurement sequence owned by TIM2/SPI-DMA. */
+    if (ctx->timed_sequence_active) {
         return;
     }
 

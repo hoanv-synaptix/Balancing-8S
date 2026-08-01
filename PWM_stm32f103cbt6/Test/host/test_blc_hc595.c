@@ -345,11 +345,42 @@ static void test_measurement_route_is_passive_and_exclusive(void)
         BLC_TimerEvent();
         BLC_TimerEvent();
         BLC_TimerEvent();
+        BLC_TimerEvent();
         CHECK(ctx.logical_output == BLC_LOGICAL_IDLE,
               "measurement clear did not produce idle output");
         CHECK(!ctx.measurement_route_active,
               "measurement route remained active after clear");
     }
+}
+
+static void test_polling_cannot_latch_during_timed_sequence(void)
+{
+    HC595_HandleTypeDef generic = {0};
+    BLC_HC595_HandleTypeDef adapter = { .driver = &generic };
+    BLC_HandleTypeDef ctx = {0};
+
+    CHECK(BLC_Init(&ctx, &adapter, 10u) == BLC_OK,
+          "exclusive-owner init failed");
+    s_physical_count = 0u;
+    CHECK(BLC_Start(&ctx, 1u) == BLC_OK,
+          "exclusive-owner start failed");
+
+    const BLC_State_t state_before = ctx.state;
+    const uint8_t step_before = ctx.timed_step_index;
+    BLC_Process(&ctx, 0u);
+    BLC_Process(&ctx, 1u);
+    BLC_Process(&ctx, 100u);
+    CHECK(s_physical_count == 1u,
+          "polling FSM inserted a frame during timed setup");
+    CHECK(ctx.state == state_before && ctx.timed_step_index == step_before,
+          "polling FSM changed timed sequence state");
+
+    BLC_TimerEvent();
+    CHECK(s_physical_count == 2u,
+          "timed owner did not emit the next frame");
+    BLC_Process(&ctx, 101u);
+    CHECK(s_physical_count == 2u,
+          "polling FSM inserted a frame after timed event");
 }
 
 static void test_evaluate_threshold_boundaries(void)
@@ -390,6 +421,7 @@ int main(void)
     test_illegal_combinations_rejected();
     test_fsm_writes_only_expected_route_masks();
     test_measurement_route_is_passive_and_exclusive();
+    test_polling_cannot_latch_during_timed_sequence();
     test_evaluate_threshold_boundaries();
     printf("BLC/HC595 host tests: PASS\n");
     return EXIT_SUCCESS;

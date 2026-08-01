@@ -11,14 +11,9 @@
 #define BLC_INTER_ROUTE_DEADTIME_MS  10u
 #define BLC_BALANCE_TIMEOUT_MS       5000u
 
-/* Temporary bring-up mode: exercise Cell1 through the complete BLC route
- * sequence. Set to 0 when returning to ADC scan operation. */
-#ifndef BLC_ROUTE_TEST_ENABLED
-#define BLC_ROUTE_TEST_ENABLED       1
+#ifndef BLC_MANUAL_MEASUREMENT_ENABLED
+#define BLC_MANUAL_MEASUREMENT_ENABLED 1
 #endif
-
-#define BLC_ROUTE_TEST_OFF_TIME_MS   BLC_INTER_ROUTE_DEADTIME_MS
-#define BLC_ROUTE_TEST_ON_TIME_MS    2000u
 #define BLC_CELL_ADC_RAW_MIN         0u
 #define BLC_CELL_ADC_RAW_MAX         4094u
 
@@ -38,21 +33,14 @@
 
 typedef enum
 {
-    BLC_CONTROL_SCAN_SELECT = 0,
-    BLC_CONTROL_SCAN_WAIT_ROUTE,
-    BLC_CONTROL_SCAN_SETTLE,
-    BLC_CONTROL_SCAN_ADC_START,
-    BLC_CONTROL_SCAN_SAMPLE,
-    BLC_CONTROL_SCAN_NEXT,
-    BLC_CONTROL_SCAN_WAIT_INTER_ROUTE,
-    BLC_CONTROL_SCAN_EVALUATE,
-    BLC_CONTROL_BALANCE_WAIT_READY,
-    BLC_CONTROL_BALANCING,
-    BLC_CONTROL_BALANCE_STOP,
-    BLC_CONTROL_ROUTE_TEST_START,
-    BLC_CONTROL_ROUTE_TEST_WAIT_READY,
-    BLC_CONTROL_ROUTE_TEST_RUN,
-    BLC_CONTROL_ROUTE_TEST_WAIT_IDLE,
+    BLC_CONTROL_MEAS_IDLE = 0,
+    BLC_CONTROL_MEAS_SELECT,
+    BLC_CONTROL_MEAS_WAIT_ROUTE,
+    BLC_CONTROL_MEAS_SETTLE,
+    BLC_CONTROL_MEAS_ADC_START,
+    BLC_CONTROL_MEAS_SAMPLE,
+    BLC_CONTROL_MEAS_CLEAR,
+    BLC_CONTROL_MEAS_WAIT_IDLE,
     BLC_CONTROL_FAULT
 } BLC_ControlState_t;
 
@@ -69,14 +57,15 @@ typedef struct
     uint8_t scan_index;
     uint8_t target_index;
     uint8_t max_index;
-    uint8_t route_test_target_cell;
-    uint8_t pending_route_test_cell;
+    uint8_t measurement_channel;
+    bool measurement_stop_requested;
     uint32_t adc_error_count;
 } BLC_Control_t;
 
 void BLC_Control_Init(void);
 void BLC_Control_Process(uint32_t now_ms);
-bool BLC_Control_RequestRouteTestCell(uint8_t target_cell);
+bool BLC_Control_RequestMeasurementCell(uint8_t channel);
+bool BLC_Control_RequestMeasurementStop(void);
 const BLC_Control_t *BLC_Control_GetState(void);
 
 /* Pure evaluation helper used by both runtime logic and host automation. */
