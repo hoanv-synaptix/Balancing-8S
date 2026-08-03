@@ -594,6 +594,42 @@ BLC_Result_t BLC_ClearMeasurementRoute(BLC_HandleTypeDef *ctx)
     return blc_start_timed_sequence(ctx, sequence, 4u, true);
 }
 
+BLC_Result_t BLC_SetMeasurementEnable(BLC_HandleTypeDef *ctx, bool enable)
+{
+    uint16_t output;
+
+    if (ctx == NULL) {
+        return BLC_INVALID_ARGUMENT;
+    }
+    if (ctx->owner != BLC_OWNER_MEASUREMENT ||
+        !ctx->measurement_route_active ||
+        !ctx->measurement_route_ready ||
+        ctx->timed_sequence_active) {
+        return BLC_BUSY;
+    }
+
+    output = ctx->logical_output;
+    if (enable) {
+        const uint16_t required = (uint16_t)(ctx->route.low_selector |
+                                             ctx->route.cell_taps |
+                                             ctx->route.high_selector);
+        if ((output & required) != required) {
+            return BLC_ILLEGAL_STATE;
+        }
+        output = (uint16_t)(required | BLC_BIT_EN);
+    } else {
+        output = (uint16_t)(output & (uint16_t)~BLC_BIT_EN);
+    }
+
+    return blc_write(ctx, output);
+}
+
+bool BLC_IsMeasurementEnabled(const BLC_HandleTypeDef *ctx)
+{
+    return (ctx != NULL) &&
+           ((ctx->logical_output & BLC_BIT_EN) != 0u);
+}
+
 bool BLC_IsMeasurementRouteReady(const BLC_HandleTypeDef *ctx)
 {
     return (ctx != NULL) && ctx->measurement_route_active &&

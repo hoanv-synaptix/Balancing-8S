@@ -107,6 +107,8 @@ BLC_Result_t BLC_Start(BLC_HandleTypeDef *ctx, uint8_t target_cell);
 BLC_Result_t BLC_SelectCellForMeasurement(BLC_HandleTypeDef *ctx,
                                           uint8_t target_cell);
 BLC_Result_t BLC_ClearMeasurementRoute(BLC_HandleTypeDef *ctx);
+BLC_Result_t BLC_SetMeasurementEnable(BLC_HandleTypeDef *ctx, bool enable);
+bool BLC_IsMeasurementEnabled(const BLC_HandleTypeDef *ctx);
 BLC_Result_t BLC_BeginTeardown(BLC_HandleTypeDef *ctx);
 bool BLC_IsMeasurementRouteReady(const BLC_HandleTypeDef *ctx);
 void BLC_TimerEvent(void);

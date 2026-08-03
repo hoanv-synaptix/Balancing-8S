@@ -27,6 +27,7 @@ static BLC_HC595_HandleTypeDef s_hc595 = {
 static BLC_HandleTypeDef s_blc;
 static BLC_TestContext_t s_test;
 static bool s_phase_pwm_active;
+static bool s_manual_pwm_active;
 
 BLC_Result_t BLC_Service_Init(void)
 {
@@ -41,6 +42,7 @@ BLC_Result_t BLC_Service_Init(void)
         BLC_Test_Init(&s_test, &s_blc, BLC_TEST_MODE_WALKING_BIT);
 #endif
         s_phase_pwm_active = false;
+        s_manual_pwm_active = false;
     }
     return res;
 }
@@ -49,12 +51,14 @@ void BLC_Service_Process(uint32_t now_ms)
 {
     BLC_Process(&s_blc, now_ms);
 
-    if (s_phase_pwm_active && !BLC_IsBalancing(&s_blc)) {
+    if (s_phase_pwm_active && !s_manual_pwm_active &&
+        !BLC_IsBalancing(&s_blc)) {
         (void)phase_pwm_stop();
         s_phase_pwm_active = false;
     }
 
-    if (BLC_IsReadyForPwm(&s_blc) && !s_phase_pwm_active) {
+    if (!s_manual_pwm_active && BLC_IsReadyForPwm(&s_blc) &&
+        !s_phase_pwm_active) {
         if (phase_pwm_start() == PWM_OK) {
             s_phase_pwm_active = true;
         } else {
@@ -84,6 +88,51 @@ BLC_Result_t BLC_Service_ClearMeasurementRoute(void)
     return BLC_ClearMeasurementRoute(&s_blc);
 }
 
+BLC_Result_t BLC_Service_SetMeasurementEnable(bool enable)
+{
+    if (!enable && !BLC_IsMeasurementRouteReady(&s_blc) &&
+        !BLC_IsMeasurementEnabled(&s_blc)) {
+        return BLC_OK;
+    }
+    return BLC_SetMeasurementEnable(&s_blc, enable);
+}
+
+BLC_Result_t BLC_Service_SetManualPwm(bool enable)
+{
+    if (enable) {
+        if (!BLC_IsMeasurementRouteReady(&s_blc) ||
+            !BLC_IsMeasurementEnabled(&s_blc)) {
+            return BLC_ILLEGAL_STATE;
+        }
+        if (s_phase_pwm_active) {
+            s_manual_pwm_active = true;
+            return BLC_OK;
+        }
+        if (phase_pwm_start() != PWM_OK) {
+            return BLC_DRIVER_ERROR;
+        }
+        s_phase_pwm_active = true;
+        s_manual_pwm_active = true;
+        return BLC_OK;
+    }
+
+    if (!s_phase_pwm_active) {
+        s_manual_pwm_active = false;
+        return BLC_OK;
+    }
+    if (phase_pwm_stop() != PWM_OK) {
+        return BLC_DRIVER_ERROR;
+    }
+    s_phase_pwm_active = false;
+    s_manual_pwm_active = false;
+    return BLC_OK;
+}
+
+bool BLC_Service_IsManualPwmActive(void)
+{
+    return s_manual_pwm_active;
+}
+
 BLC_Result_t BLC_Service_Stop(void)
 {
     BLC_Result_t result = BLC_RequestStop(&s_blc);
@@ -98,6 +147,7 @@ BLC_Result_t BLC_Service_Stop(void)
         }
         s_phase_pwm_active = false;
     }
+    s_manual_pwm_active = false;
 
     result = BLC_ConfirmPwmOff(&s_blc);
     if (result != BLC_OK) {
@@ -113,6 +163,7 @@ void BLC_Service_ForceSafeState(void)
         (void)phase_pwm_stop();
         s_phase_pwm_active = false;
     }
+    s_manual_pwm_active = false;
     BLC_ForceSafeState(&s_blc);
 }
 

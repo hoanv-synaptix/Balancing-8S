@@ -79,6 +79,7 @@ typedef enum
 
 bool ADC_CellScanStart(void);
 ADC_CellScanStatus_t ADC_CellScanProcess(uint16_t *raw_value);
+void ADC_CellScanAbort(void);
 bool ADC_CellScanIsBusy(void);
 
 /* Read VREFINT (internal 1.2V reference) — used for VDD calibration.

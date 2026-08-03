@@ -556,6 +556,13 @@ ADC_CellScanStatus_t ADC_CellScanProcess(uint16_t *raw_value)
     return ADC_CELL_COMPLETE;
 }
 
+void ADC_CellScanAbort(void)
+{
+    s_cell_scan_count = 0u;
+    s_cell_scan_sum = 0u;
+    s_cell_scan_status = ADC_CELL_IDLE;
+}
+
 bool ADC_CellScanIsBusy(void)
 {
     return s_cell_scan_status == ADC_CELL_CONVERTING;

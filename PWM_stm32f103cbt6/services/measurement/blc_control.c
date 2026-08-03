@@ -6,10 +6,43 @@
 #include "main.h"
 
 static BLC_Control_t s_control;
+static void enter_fault(void);
+
+static uint16_t adc_raw_to_cell_mv(uint16_t raw)
+{
+    /* adc_get_vdd_uv() is derived at boot from the internal 1.2 V VREFINT.
+     * It is the actual VDDA/full-scale reference of the STM32 ADC. */
+    const uint64_t vdda_uv = adc_get_vdd_uv();
+    const uint64_t numerator = (uint64_t)raw * vdda_uv *
+                               BLC_CELL_SENSE_GAIN_DEN;
+    const uint64_t denominator = (uint64_t)BLC_ADC_MAX_COUNT *
+                                 BLC_CELL_SENSE_GAIN_NUM * 1000u;
+    uint64_t voltage_mv = (numerator + (denominator / 2u)) / denominator;
+
+    if (voltage_mv > UINT16_MAX) {
+        voltage_mv = UINT16_MAX;
+    }
+    return (uint16_t)voltage_mv;
+}
+
+static bool manual_power_off(void)
+{
+    if (BLC_Service_SetManualPwm(false) != BLC_OK ||
+        BLC_Service_SetMeasurementEnable(false) != BLC_OK) {
+        enter_fault();
+        return false;
+    }
+    return true;
+}
 
 static bool elapsed(uint32_t now_ms, uint32_t start_ms, uint32_t delay_ms)
 {
     return (uint32_t)(now_ms - start_ms) >= delay_ms;
+}
+
+static bool deadline_reached(uint32_t now_ms, uint32_t deadline_ms)
+{
+    return (int32_t)(now_ms - deadline_ms) >= 0;
 }
 
 static bool service_faulted(void)
@@ -44,6 +77,8 @@ void BLC_Control_Init(void)
     s_control.target_index = 0u;
     s_control.max_index = 0u;
     s_control.measurement_channel = 0u;
+    s_control.pending_measurement_channel = 0u;
+    s_control.adc_next_sample_ms = 0u;
     s_control.measurement_stop_requested = false;
     s_control.min_raw = 0u;
     s_control.max_raw = 0u;
@@ -53,22 +88,46 @@ void BLC_Control_Init(void)
 
     for (uint8_t i = 0u; i < BLC_CONTROL_CELL_COUNT; i++) {
         s_control.cell_raw[i] = 0u;
+        s_control.cell_voltage_mv[i] = 0u;
     }
 }
 
 bool BLC_Control_RequestMeasurementCell(uint8_t channel)
 {
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+
     if ((channel < 1u) || (channel > BLC_CONTROL_CELL_COUNT)) {
         return false;
     }
 
-    if (s_control.state != BLC_CONTROL_MEAS_IDLE ||
-        BLC_GetOwner(BLC_Service_GetHandle()) != BLC_OWNER_NONE ||
-        !BLC_IsIdle(BLC_Service_GetHandle())) {
+    if (s_control.state == BLC_CONTROL_FAULT || route == NULL) {
+        return false;
+    }
+
+    if (s_control.state != BLC_CONTROL_MEAS_IDLE) {
+        /* A new channel never changes HC595 directly.  Keep only the latest
+         * request and let the current route complete its safe teardown. */
+        if (channel == s_control.measurement_channel &&
+            s_control.pending_measurement_channel == 0u) {
+            return false;
+        }
+        if (!manual_power_off()) {
+            return false;
+        }
+        s_control.pending_measurement_channel = channel;
+        s_control.measurement_stop_requested = true;
+        LOGI("BLC", "measurement switch pending active=%u next=%u\r\n",
+             (unsigned)s_control.measurement_channel,
+             (unsigned)channel);
+        return true;
+    }
+
+    if (BLC_GetOwner(route) != BLC_OWNER_NONE || !BLC_IsIdle(route)) {
         return false;
     }
 
     s_control.measurement_channel = channel;
+    s_control.pending_measurement_channel = 0u;
     s_control.measurement_stop_requested = false;
     s_control.state_started_ms = HAL_GetTick();
     s_control.state = BLC_CONTROL_MEAS_SELECT;
@@ -82,13 +141,82 @@ bool BLC_Control_RequestMeasurementStop(void)
     }
 
     if (s_control.state == BLC_CONTROL_MEAS_IDLE) {
+        s_control.pending_measurement_channel = 0u;
+        if (!manual_power_off()) {
+            return false;
+        }
         return true;
     }
+
+    if (!manual_power_off()) {
+        return false;
+    }
+
+    /* STOP has priority over a pending channel change. */
+    s_control.pending_measurement_channel = 0u;
 
     /* The active timed sequence is never aborted from UART.  The request is
      * latched and the route is cleared at the next safe boundary. */
     s_control.measurement_stop_requested = true;
     return true;
+}
+
+bool BLC_Control_RequestEnable(bool enable)
+{
+    BLC_Result_t result;
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+
+    if (s_control.state == BLC_CONTROL_FAULT || route == NULL) {
+        return false;
+    }
+
+    if (!enable) {
+        return manual_power_off();
+    }
+
+    if (s_control.state != BLC_CONTROL_MEAS_HOLD ||
+        !BLC_IsMeasurementRouteReady(route)) {
+        return false;
+    }
+
+    result = BLC_Service_SetMeasurementEnable(true);
+    if (result != BLC_OK && result != BLC_BUSY) {
+        enter_fault();
+        return false;
+    }
+    return result == BLC_OK;
+}
+
+bool BLC_Control_RequestPwm(bool enable)
+{
+    BLC_Result_t result;
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+
+    if (s_control.state == BLC_CONTROL_FAULT || route == NULL) {
+        return false;
+    }
+
+    if (!enable) {
+        result = BLC_Service_SetManualPwm(false);
+        if (result != BLC_OK) {
+            enter_fault();
+            return false;
+        }
+        return true;
+    }
+
+    if (s_control.state != BLC_CONTROL_MEAS_HOLD ||
+        !BLC_IsMeasurementRouteReady(route) ||
+        !BLC_IsMeasurementEnabled(route)) {
+        return false;
+    }
+
+    result = BLC_Service_SetManualPwm(true);
+    if (result != BLC_OK && result != BLC_BUSY) {
+        enter_fault();
+        return false;
+    }
+    return result == BLC_OK;
 }
 
 void BLC_Control_Process(uint32_t now_ms)
@@ -113,9 +241,15 @@ void BLC_Control_Process(uint32_t now_ms)
 
     case BLC_CONTROL_MEAS_SELECT:
         if (s_control.measurement_stop_requested) {
-            s_control.measurement_channel = 0u;
+            /* If the route has not started yet, replace the request without
+             * creating a needless HC595 clear sequence. */
+            s_control.measurement_channel =
+                s_control.pending_measurement_channel;
+            s_control.pending_measurement_channel = 0u;
             s_control.measurement_stop_requested = false;
-            s_control.state = BLC_CONTROL_MEAS_IDLE;
+            s_control.state = (s_control.measurement_channel != 0u) ?
+                              BLC_CONTROL_MEAS_SELECT :
+                              BLC_CONTROL_MEAS_IDLE;
             break;
         }
 
@@ -183,14 +317,31 @@ void BLC_Control_Process(uint32_t now_ms)
             enter_fault();
             break;
         }
+        s_control.adc_next_sample_ms = now_ms;
         s_control.state = BLC_CONTROL_MEAS_SAMPLE;
         break;
 
     case BLC_CONTROL_MEAS_SAMPLE:
+        if (s_control.measurement_stop_requested) {
+            ADC_CellScanAbort();
+            s_control.state = BLC_CONTROL_MEAS_CLEAR;
+            break;
+        }
+        if (!deadline_reached(now_ms, s_control.adc_next_sample_ms)) {
+            break;
+        }
         {
             const ADC_CellScanStatus_t adc_status =
                 ADC_CellScanProcess(&sample);
             if (adc_status == ADC_CELL_CONVERTING) {
+                /* Keep an absolute schedule.  If the main loop is late, do
+                 * not catch up by taking several samples back-to-back. */
+                s_control.adc_next_sample_ms +=
+                    BLC_ADC_SAMPLE_INTERVAL_MS;
+                if (deadline_reached(now_ms, s_control.adc_next_sample_ms)) {
+                    s_control.adc_next_sample_ms = now_ms +
+                                                   BLC_ADC_SAMPLE_INTERVAL_MS;
+                }
                 break;
             }
             if (adc_status != ADC_CELL_COMPLETE) {
@@ -202,13 +353,34 @@ void BLC_Control_Process(uint32_t now_ms)
             if (!s_control.measurement_stop_requested) {
                 const uint8_t index =
                     (uint8_t)(s_control.measurement_channel - 1u);
+                const uint16_t voltage_mv = adc_raw_to_cell_mv(sample);
                 s_control.cell_raw[index] = sample;
+                s_control.cell_voltage_mv[index] = voltage_mv;
                 g_bms.adc_cell_voltage[index] = sample;
-                LOGI("BLC", "sample channel=%u raw=%u route=0x%04x\r\n",
+                g_bms.cell_voltage_mv[index] = voltage_mv;
+                LOGI("BLC", "sample channel=%u raw=%u vdda=%lumV voltage=%umV route=0x%04x\r\n",
                      (unsigned)s_control.measurement_channel,
                      (unsigned)sample,
+                     (unsigned long)(adc_get_vdd_uv() / 1000u),
+                     (unsigned)voltage_mv,
                      (unsigned)BLC_GetLogicalOutput(route));
+                LOGI("BLC", "measurement hold channel=%u; send UART 0 to clear\r\n",
+                     (unsigned)s_control.measurement_channel);
             }
+            /* Keep the selected route active after the one-shot ADC sample.
+             * The route is intentionally cleared only after UART '0'. */
+            s_control.state = BLC_CONTROL_MEAS_HOLD;
+        }
+        break;
+
+    case BLC_CONTROL_MEAS_HOLD:
+        /* Hold exactly one measurement route and one completed ADC result.
+         * No new ADC conversion or HC595 write is started here. */
+        if (service_faulted()) {
+            enter_fault();
+            break;
+        }
+        if (s_control.measurement_stop_requested) {
             s_control.state = BLC_CONTROL_MEAS_CLEAR;
         }
         break;
@@ -243,12 +415,24 @@ void BLC_Control_Process(uint32_t now_ms)
         if (BLC_IsIdle(route) &&
             BLC_GetOwner(route) == BLC_OWNER_NONE &&
             !route->measurement_route_active) {
+            const uint8_t pending_channel =
+                s_control.pending_measurement_channel;
+
             LOGI("BLC", "measurement route cleared channel=%u\r\n",
                  (unsigned)s_control.measurement_channel);
             s_control.measurement_channel = 0u;
+            s_control.pending_measurement_channel = 0u;
             s_control.measurement_stop_requested = false;
-            s_control.state = BLC_CONTROL_MEAS_IDLE;
             s_control.state_started_ms = now_ms;
+
+            if (pending_channel != 0u) {
+                s_control.measurement_channel = pending_channel;
+                s_control.state = BLC_CONTROL_MEAS_SELECT;
+                LOGI("BLC", "measurement switch start channel=%u\r\n",
+                     (unsigned)pending_channel);
+            } else {
+                s_control.state = BLC_CONTROL_MEAS_IDLE;
+            }
         }
         break;
 
