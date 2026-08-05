@@ -50,6 +50,18 @@
 #define DCDC_PI_GAIN_SCALE               1000L
 #define DCDC_PI_TIME_SCALE_US            1000000L
 
+/*
+ * Initial PI values translated from Pack2Cell_Push_Pull.plecs:
+ *   PLECS Kp_v=0.5, Ki_v=200, Kp_i=0.3, Ki_i=200.
+ * Firmware uses mV/mA and permille output with DCDC_PI_GAIN_SCALE=1000,
+ * therefore Kp_v=500 and Kp_i=300 preserve the proportional conversion.
+ * These are commissioning defaults, not final hardware-tuned gains.
+ */
+#define DCDC_DEFAULT_CURRENT_KP          300L
+#define DCDC_DEFAULT_CURRENT_KI          200L
+#define DCDC_DEFAULT_VOLTAGE_KP          500L
+#define DCDC_DEFAULT_VOLTAGE_KI          200L
+
 typedef struct
 {
     uint32_t vdda_uv;

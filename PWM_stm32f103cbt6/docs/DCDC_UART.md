@@ -71,6 +71,9 @@ Rules:
 - `VREF_MV` must be non-zero before start.
 - Duty is always limited to `0..450 permille` (`0..45%`).
 - Gains are integer values scaled by `DCDC_PI_GAIN_SCALE`.
+- Default PI gains are named `DCDC_DEFAULT_*` defines and are translated from
+  the PLECS C-script. They remain commissioning starting values and must be
+  validated again because the firmware loop rates differ from PLECS.
 - No setup command bypasses ADC validity or protection checks.
 
 ## Current calibration
@@ -156,6 +159,28 @@ configuration update. Open-loop mode is commissioning-only and must use a
 current-limited source and a low duty.
 
 ## PLECS-to-firmware mapping
+
+The current PLECS controller script specifies:
+
+```text
+Kp_v = 0.5, Ki_v = 200
+Kp_i = 0.3, Ki_i = 200
+Ts_PI = 20 us
+```
+
+Firmware stores the proportional gains after unit conversion and uses an
+integer scale of `DCDC_PI_GAIN_SCALE=1000`:
+
+```text
+DCDC_DEFAULT_VOLTAGE_KP = 500
+DCDC_DEFAULT_VOLTAGE_KI = 200
+DCDC_DEFAULT_CURRENT_KP = 300
+DCDC_DEFAULT_CURRENT_KI = 200
+```
+
+The values are starting points. They are not proof of stability at the
+firmware loop rates (`1 kHz` current loop and `100 Hz` voltage loop); board
+step-response testing is required before increasing current or duty.
 
 ```text
 PA6 / Vout
