@@ -3,6 +3,7 @@
 #include "bms_data.h"
 #include "logger.h"
 #include "stm32f103xb.h"
+#include "dcdc_voltage.h"
 
 #include <string.h>
 
@@ -433,9 +434,7 @@ bool adc_read_ntc_mux_filtered(uint8_t mux_y, uint16_t *raw_filtered) {
 #define ADC_VR_CHANNEL   9   /* PB1 - cell resistance via MUX */
 #define ADC_NTC_CHANNEL  4   /* PA4 - external NTC bus via MUX */
 
-/* Forward declarations — defined in dcdc_voltage.c */
-static void dcdc_voltage_stop(void) {}
-static void dcdc_voltage_start(void) {}
+/* DCDC ADC ownership is provided by dcdc_voltage.c. */
 #define hc595_select_cell_mux(...) ((void)0)
 #define hc595_output_enable(...) ((void)0)
 

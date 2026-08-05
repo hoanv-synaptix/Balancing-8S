@@ -2,6 +2,8 @@
 #include "main.h"
 #include "blc_test.h"
 #include "phase_pwm.h"
+#include "dcdc_config.h"
+#include "dcdc_power.h"
 #include <stdbool.h>
 
 extern SPI_HandleTypeDef hspi1;
@@ -51,6 +53,7 @@ void BLC_Service_Process(uint32_t now_ms)
 {
     BLC_Process(&s_blc, now_ms);
 
+#if DCDC_BLC_LEGACY_DIRECT_PWM_ENABLED
     if (s_phase_pwm_active && !s_manual_pwm_active &&
         !BLC_IsBalancing(&s_blc)) {
         (void)phase_pwm_stop();
@@ -65,6 +68,9 @@ void BLC_Service_Process(uint32_t now_ms)
             BLC_ForceSafeState(&s_blc);
         }
     }
+#else
+    (void)now_ms;
+#endif
 
 #if BLC_FACTORY_TEST_ENABLED
     BLC_Test_Process(&s_test, now_ms);
@@ -99,6 +105,10 @@ BLC_Result_t BLC_Service_SetMeasurementEnable(bool enable)
 
 BLC_Result_t BLC_Service_SetManualPwm(bool enable)
 {
+#if !DCDC_BLC_LEGACY_DIRECT_PWM_ENABLED
+    (void)enable;
+    return BLC_ILLEGAL_STATE;
+#else
     if (enable) {
         if (!BLC_IsMeasurementRouteReady(&s_blc) ||
             !BLC_IsMeasurementEnabled(&s_blc)) {
@@ -126,6 +136,7 @@ BLC_Result_t BLC_Service_SetManualPwm(bool enable)
     s_phase_pwm_active = false;
     s_manual_pwm_active = false;
     return BLC_OK;
+#endif
 }
 
 bool BLC_Service_IsManualPwmActive(void)
@@ -141,11 +152,15 @@ BLC_Result_t BLC_Service_Stop(void)
     }
 
     if (s_phase_pwm_active) {
+#if DCDC_BLC_LEGACY_DIRECT_PWM_ENABLED
         if (phase_pwm_stop() != PWM_OK) {
             BLC_ForceSafeState(&s_blc);
             return BLC_DRIVER_ERROR;
         }
         s_phase_pwm_active = false;
+#else
+        s_phase_pwm_active = false;
+#endif
     }
     s_manual_pwm_active = false;
 
@@ -159,8 +174,13 @@ BLC_Result_t BLC_Service_Stop(void)
 
 void BLC_Service_ForceSafeState(void)
 {
+#if !DCDC_BLC_LEGACY_DIRECT_PWM_ENABLED
+    DCDC_PowerForceSafe();
+#endif
     if (s_phase_pwm_active) {
+#if DCDC_BLC_LEGACY_DIRECT_PWM_ENABLED
         (void)phase_pwm_stop();
+#endif
         s_phase_pwm_active = false;
     }
     s_manual_pwm_active = false;

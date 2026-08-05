@@ -4,6 +4,7 @@
 #include <stdint.h>
 #include <stdbool.h>
 #include "stm32f1xx_hal.h"
+#include "dcdc_config.h"
 
 extern ADC_HandleTypeDef hadc1;
 extern ADC_HandleTypeDef hadc2;
@@ -13,10 +14,10 @@ extern DMA_HandleTypeDef hdma_adc1;
 
 /* VREFINT: Internal 1.2V reference voltage (from hardware spec).
  * Used for VDD calibration via: VDD = VREFINT × 4095 / VREFINT_raw */
-#define ADC_VREFINT_UV        1200000U   /* 1.2V in microvolts */
+#define ADC_VREFINT_UV        DCDC_ADC_VREFINT_NOMINAL_UV
 
 /* ADC resolution: 12-bit */
-#define ADC_RESOLUTION         4095U
+#define ADC_RESOLUTION         DCDC_ADC_RESOLUTION_COUNTS
 
 /* VDD default if VREFINT calibration fails (3.3V nominal) */
 #define ADC_VDD_DEFAULT_UV     3300000U

@@ -4,6 +4,7 @@
 #include "blc_service.h"
 #include "logger.h"
 #include "main.h"
+#include "dcdc_power.h"
 
 static BLC_Control_t s_control;
 static void enter_fault(void);
@@ -27,11 +28,21 @@ static uint16_t adc_raw_to_cell_mv(uint16_t raw)
 
 static bool manual_power_off(void)
 {
+#if DCDC_BLC_LEGACY_DIRECT_PWM_ENABLED
     if (BLC_Service_SetManualPwm(false) != BLC_OK ||
         BLC_Service_SetMeasurementEnable(false) != BLC_OK) {
         enter_fault();
         return false;
     }
+#else
+    /* Product mode owns PWM through DCDC_Power.  Measurement stop must not
+     * call the legacy BLC PWM adapter, because that adapter is intentionally
+     * disabled and would turn a normal UART '0' into a false fault. */
+    if (BLC_Service_SetMeasurementEnable(false) != BLC_OK) {
+        enter_fault();
+        return false;
+    }
+#endif
     return true;
 }
 
@@ -63,6 +74,7 @@ static void enter_fault(void)
     BLC_Service_ForceSafeState();
     s_control.state = BLC_CONTROL_FAULT;
     s_control.measurement_stop_requested = false;
+    s_control.waiting_power_safe = false;
     LOGE("BLC", "control fault adc_errors=%lu state=%u\r\n",
          (unsigned long)s_control.adc_error_count,
          (unsigned)s_control.state);
@@ -104,6 +116,18 @@ bool BLC_Control_RequestMeasurementCell(uint8_t channel)
         return false;
     }
 
+    if (!DCDC_PowerIsSafeToMeasure()) {
+        if (!DCDC_PowerRequestMeasurementGap()) {
+            LOGW("BLC", "measurement rejected: DCDC gap unavailable\r\n");
+            return false;
+        }
+        s_control.pending_measurement_channel = channel;
+        s_control.waiting_power_safe = true;
+        LOGI("BLC", "measurement pending channel=%u until DCDC safe\r\n",
+             (unsigned)channel);
+        return true;
+    }
+
     if (s_control.state != BLC_CONTROL_MEAS_IDLE) {
         /* A new channel never changes HC595 directly.  Keep only the latest
          * request and let the current route complete its safe teardown. */
@@ -140,8 +164,13 @@ bool BLC_Control_RequestMeasurementStop(void)
         return false;
     }
 
+    if (!DCDC_PowerIsSafeToMeasure()) {
+        (void)DCDC_PowerRequestMeasurementGap();
+    }
+
     if (s_control.state == BLC_CONTROL_MEAS_IDLE) {
         s_control.pending_measurement_channel = 0u;
+        s_control.waiting_power_safe = false;
         if (!manual_power_off()) {
             return false;
         }
@@ -154,6 +183,7 @@ bool BLC_Control_RequestMeasurementStop(void)
 
     /* STOP has priority over a pending channel change. */
     s_control.pending_measurement_channel = 0u;
+    s_control.waiting_power_safe = false;
 
     /* The active timed sequence is never aborted from UART.  The request is
      * latched and the route is cleared at the next safe boundary. */
@@ -235,8 +265,20 @@ void BLC_Control_Process(uint32_t now_ms)
 
     switch (s_control.state) {
     case BLC_CONTROL_MEAS_IDLE:
-        /* No automatic scan and no automatic StartCell.  UART owns the
-         * transition out of this state. */
+        /* UART owns the transition. A request received while DCDC was
+         * running resumes only after a safe measurement gap. */
+        if (s_control.waiting_power_safe &&
+            s_control.pending_measurement_channel != 0u &&
+            DCDC_PowerIsSafeToMeasure()) {
+            s_control.measurement_channel =
+                s_control.pending_measurement_channel;
+            s_control.pending_measurement_channel = 0u;
+            s_control.waiting_power_safe = false;
+            s_control.state_started_ms = now_ms;
+            s_control.state = BLC_CONTROL_MEAS_SELECT;
+            LOGI("BLC", "measurement gap ready channel=%u\r\n",
+                 (unsigned)s_control.measurement_channel);
+        }
         break;
 
     case BLC_CONTROL_MEAS_SELECT:

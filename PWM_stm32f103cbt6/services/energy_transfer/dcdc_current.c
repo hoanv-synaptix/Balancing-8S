@@ -1,95 +1,104 @@
 #include "dcdc_current.h"
+
 #include "main.h"
 #include "bms_data.h"
-#include "stm32f103xb.h"
+#include "dcdc_config.h"
 
 extern ADC_HandleTypeDef hadc2;
-extern TIM_HandleTypeDef htim3;
 
-#define DCDC_I_DMA_SIZE  16   /* 16 samples @ 100μs trigger = 1.6ms total, output rate 625Hz */
+static volatile bool s_running;
+static volatile uint32_t s_sequence;
+static volatile uint32_t s_timestamp_us;
+static DCDC_AdcCalibration_t s_calibration;
 
-static int16_t s_dcdc_i_buf[DCDC_I_DMA_SIZE];
-DMA_HandleTypeDef hdma_adc2;
-static volatile bool s_running = false;
-
-/* Forward declarations — defined in dcdc_voltage.c */
-extern void dcdc_voltage_stop(void);
-extern void dcdc_voltage_start(void);
-
-/* DMA transfer complete callback (fires when all 16 samples collected).
- * Average the buffer and store to g_bms. */
-void HAL_DMAConvCpltCallback_DCDC_I(DMA_HandleTypeDef *hdma) {
-    (void)hdma;
-    int32_t sum = 0;
-    for (int i = 0; i < DCDC_I_DMA_SIZE; i++) {
-        sum += s_dcdc_i_buf[i];
-    }
-    g_bms.adc_dcdc_current = (int16_t)(sum / DCDC_I_DMA_SIZE);
-}
-
-/* DMA half-transfer callback — also average (keeps latency low). */
-void HAL_DMAHalfConvCpltCallback_DCDC_I(DMA_HandleTypeDef *hdma) {
-    (void)hdma;
-    int32_t sum = 0;
-    for (int i = 0; i < DCDC_I_DMA_SIZE; i++) {
-        sum += s_dcdc_i_buf[i];
-    }
-    g_bms.adc_dcdc_current = (int16_t)(sum / DCDC_I_DMA_SIZE);
-}
-
-void dcdc_current_init(void) {
-    /* DMA1 Channel 2 for ADC2.
-     * DMA1 Ch2 is the dedicated channel for ADC2 on STM32F103. */
-    __HAL_RCC_DMA1_CLK_ENABLE();
-
-    hdma_adc2.Instance = DMA1_Channel2;
-    hdma_adc2.Init.Direction = DMA_PERIPH_TO_MEMORY;
-    hdma_adc2.Init.PeriphInc = DMA_PINC_DISABLE;
-    hdma_adc2.Init.MemInc = DMA_MINC_ENABLE;
-    hdma_adc2.Init.PeriphDataAlignment = DMA_PDATAALIGN_HALFWORD;
-    hdma_adc2.Init.MemDataAlignment = DMA_MDATAALIGN_HALFWORD;
-    hdma_adc2.Init.Mode = DMA_CIRCULAR;
-    hdma_adc2.Init.Priority = DMA_PRIORITY_MEDIUM;
-    if (HAL_DMA_Init(&hdma_adc2) != HAL_OK) { while (1); }
-
-    __HAL_LINKDMA(&hadc2, DMA_Handle, hdma_adc2);
-
-    HAL_NVIC_SetPriority(DMA1_Channel2_IRQn, 5, 0);
-    HAL_NVIC_EnableIRQ(DMA1_Channel2_IRQn);
-}
-
-void dcdc_current_start(void) {
-    if (s_running) return;
-    s_running = true;
-
-    /* Configure ADC2 for TIM3_TRGO external trigger, single channel (IN1 DCDC I).
-     * Same trigger source as ADC1 (TIM3 TRGO), shared timer for both DCDC V and I.
-     * F1: ADC_EXTSEL = 010 (TIM3 TRGO), EXTTRIG bit 20. */
-    ADC2->CR2 = (ADC2->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG))
-                | (0x2U << 17)     /* EXTSEL = 010 (TIM3 TRGO) */
-                | (0x1U << 20);   /* EXTEN = 01 (rising edge) + EXTTRIG enabled */
-
-    /* Single conversion, no scan, no interrupts. */
-    ADC2->CR1 = 0;
-
-    /* Sample time for channel 1 (PA7): 55.5 cycles ≈ 6.17μs @ 9MHz (spec = 6.25μs). */
-    ADC2->SMPR1 &= ~(7U << (1 * 3));
-    ADC2->SMPR1 |= (4U << (1 * 3));  /* 0b100 = 55.5 cycles */
-
-    /* Single rank. */
-    ADC2->SQR1 = 0;
-
-    /* Enable DMA mode. */
-    ADC2->CR2 |= ADC_CR2_DMA;
-
-    HAL_ADC_Start_DMA(&hadc2, (uint32_t *)s_dcdc_i_buf, DCDC_I_DMA_SIZE);
-}
-
-void dcdc_current_stop(void) {
-    if (!s_running) return;
+/** @brief Initialize PA7 current acquisition in the stopped state. */
+void dcdc_current_init(void)
+{
     s_running = false;
-    HAL_ADC_Stop_DMA(&hadc2);
+    s_sequence = 0U;
+    s_timestamp_us = 0U;
+    s_calibration.valid = 0U;
+}
 
-    /* Restore ADC2 to software trigger for adc2_read(). */
-    ADC2->CR2 = (ADC2->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG));
+/** @brief Enable scheduler-driven ADC2 current sampling. */
+void dcdc_current_start(void)
+{
+    if (s_running) {
+        return;
+    }
+
+    /* ADC2 is sampled by the scheduler.  STM32F1 does not provide an
+     * independent ADC2 DMA path in this design, so no DMA ownership is
+     * claimed here. */
+    ADC2->CR2 &= ~ADC_CR2_DMA;
+    s_running = true;
+}
+
+/** @brief Stop ADC2 current sampling and release the conversion. */
+void dcdc_current_stop(void)
+{
+    if (!s_running) {
+        return;
+    }
+    s_running = false;
+    (void)HAL_ADC_Stop(&hadc2);
+}
+
+/** @brief Acquire one PA7 sample and publish a sequence-stamped result. */
+bool dcdc_current_process(void)
+{
+    /* PLECS current-sensor sampling point.  ADC2 is scheduled separately
+     * because this STM32F1 design does not use an ADC2 DMA stream. */
+    uint16_t raw;
+
+    if (!s_running) {
+        return false;
+    }
+    if (HAL_ADC_Start(&hadc2) != HAL_OK ||
+        HAL_ADC_PollForConversion(&hadc2,
+                                  DCDC_CURRENT_ADC_TIMEOUT_MS) != HAL_OK) {
+        (void)HAL_ADC_Stop(&hadc2);
+        return false;
+    }
+
+    raw = (uint16_t)HAL_ADC_GetValue(&hadc2);
+    (void)HAL_ADC_Stop(&hadc2);
+    g_bms.adc_dcdc_current = (int16_t)raw;
+    s_sequence++;
+    s_timestamp_us = HAL_GetTick() * 1000UL;
+    return true;
+}
+
+/** @brief Read the latest calibrated PA7 current sample. */
+bool dcdc_current_get_sample(DCDC_CurrentSample_t *sample)
+{
+    /* Output of the PLECS current feedback sensor, after offset/gain
+     * calibration and before the inner current PI. */
+    if (sample == NULL || s_sequence == 0U) {
+        return false;
+    }
+    sample->raw = g_bms.adc_dcdc_current;
+    sample->current_ma = DCDC_ConvertPa7ToCurrentMa(
+        (uint16_t)sample->raw, &s_calibration);
+    sample->sequence = s_sequence;
+    sample->timestamp_us = s_timestamp_us;
+    sample->valid = true;
+    return true;
+}
+
+/** @brief Install validated current offset/gain calibration in RAM. */
+bool dcdc_current_set_calibration(const DCDC_AdcCalibration_t *calibration)
+{
+    if (calibration == NULL || !calibration->valid ||
+        calibration->current_gain_den == 0) {
+        return false;
+    }
+    s_calibration = *calibration;
+    return true;
+}
+
+/** @brief Report whether PA7 current calibration is usable. */
+bool dcdc_current_is_calibrated(void)
+{
+    return s_calibration.valid != 0U && s_calibration.current_gain_den != 0;
 }

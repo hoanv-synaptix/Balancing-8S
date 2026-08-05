@@ -2,6 +2,16 @@
 #define DCDC_VOLTAGE_H
 
 #include <stdbool.h>
+#include <stdint.h>
+
+typedef struct
+{
+    uint16_t raw;
+    uint32_t voltage_mv;
+    uint32_t sequence;
+    uint32_t timestamp_us;
+    bool valid;
+} DCDC_VoltageSample_t;
 
 /* DCDC voltage monitor — hardware-triggered ADC1 via TIM3 TRGO.
  *
@@ -28,5 +38,6 @@ void dcdc_voltage_stop(void);
 
 /* Resume monitoring after stop. */
 void dcdc_voltage_start(void);
+bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample);
 
 #endif // DCDC_VOLTAGE_H

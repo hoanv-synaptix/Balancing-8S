@@ -5,35 +5,35 @@
 #include <stdint.h>
 
 #include "bms_data.h"
+#include "dcdc_config.h"
 
-#define BLC_CONTROL_CELL_COUNT       NUM_CELLS
-#define BLC_ADC_SETTLE_MS            10u
-#define BLC_ADC_SAMPLE_INTERVAL_MS   10u
-#define BLC_INTER_ROUTE_DEADTIME_MS  10u
-#define BLC_BALANCE_TIMEOUT_MS       5000u
-#define BLC_ADC_MAX_COUNT            4095u
-/* Vadc = Vcell * 0.0866, represented as 866 / 10000. */
-#define BLC_CELL_SENSE_GAIN_NUM      866u
-#define BLC_CELL_SENSE_GAIN_DEN      10000u
+#define BLC_CONTROL_CELL_COUNT       DCDC_BLC_CELL_COUNT
+#define BLC_ADC_SETTLE_MS            DCDC_BLC_ADC_SETTLE_TIME_MS
+#define BLC_ADC_SAMPLE_INTERVAL_MS   DCDC_BLC_ROUTE_STEP_INTERVAL_MS
+#define BLC_INTER_ROUTE_DEADTIME_MS  DCDC_BLC_ROUTE_STEP_INTERVAL_MS
+#define BLC_BALANCE_TIMEOUT_MS       DCDC_BLC_BALANCE_TIMEOUT_MS
+#define BLC_ADC_MAX_COUNT            DCDC_ADC_RESOLUTION_COUNTS
+#define BLC_CELL_SENSE_GAIN_NUM      DCDC_CELL_SENSE_GAIN_NUM
+#define BLC_CELL_SENSE_GAIN_DEN      DCDC_CELL_SENSE_GAIN_DEN
 
 #ifndef BLC_MANUAL_MEASUREMENT_ENABLED
 #define BLC_MANUAL_MEASUREMENT_ENABLED 1
 #endif
-#define BLC_CELL_ADC_RAW_MIN         0u
-#define BLC_CELL_ADC_RAW_MAX         4094u
+#define BLC_CELL_ADC_RAW_MIN         DCDC_BLC_CELL_RAW_MIN
+#define BLC_CELL_ADC_RAW_MAX         DCDC_BLC_CELL_RAW_MAX
 
 /* Bring-up mode: with no battery installed, all routes may legitimately
  * measure near zero. Never start balancing while the complete scan remains
  * below this level. */
 #ifndef BLC_EMPTY_PACK_MAX_RAW
-#define BLC_EMPTY_PACK_MAX_RAW       100u
+#define BLC_EMPTY_PACK_MAX_RAW       DCDC_BLC_EMPTY_PACK_MAX_RAW
 #endif
 
 /* This is deliberately a raw-ADC setting.  The repository does not yet
  * contain the cell-divider ratio, so converting 50 mV at the cell to ADC
  * counts here would be unsafe. Calibrate this value on the assembled board. */
 #ifndef BLC_DELTA_THRESHOLD_RAW
-#define BLC_DELTA_THRESHOLD_RAW      62u
+#define BLC_DELTA_THRESHOLD_RAW      DCDC_BLC_DELTA_THRESHOLD_RAW
 #endif
 
 typedef enum
@@ -68,6 +68,7 @@ typedef struct
     uint8_t pending_measurement_channel;
     uint32_t adc_next_sample_ms;
     bool measurement_stop_requested;
+    bool waiting_power_safe;
     uint32_t adc_error_count;
 } BLC_Control_t;
 

@@ -1,6 +1,7 @@
 #include "phase_pwm.h"
 #include "phase_pwm_calc.h"
 #include "main.h"
+#include "dcdc_config.h"
 
 #include <stddef.h>
 
@@ -10,6 +11,7 @@ static bool phase_pwm_is_configured;
 static uint32_t phase_pwm_half_period_ticks;
 static uint32_t phase_pwm_deadtime_ticks;
 
+/** @brief Resolve the effective timer clock including APB timer doubling. */
 static uint32_t phase_pwm_get_timer_clock(TIM_HandleTypeDef *htim) {
     RCC_ClkInitTypeDef clock_config;
     uint32_t flash_latency = 0u;
@@ -47,6 +49,7 @@ static uint32_t phase_pwm_get_timer_clock(TIM_HandleTypeDef *htim) {
     return timer_clock_hz;
 }
 
+/** @brief Validate a timer handle before register access. */
 static pwm_status_t phase_pwm_check_handle(TIM_HandleTypeDef *htim) {
     if (htim == NULL) {
         return PWM_ERR_ARGUMENT;
@@ -55,18 +58,21 @@ static pwm_status_t phase_pwm_check_handle(TIM_HandleTypeDef *htim) {
     return PWM_OK;
 }
 
+/** @brief Disable TIM1 outputs without changing the configured frequency. */
 static void phase_pwm_gate_outputs_off(TIM_HandleTypeDef *htim) {
     htim->Instance->BDTR &= ~TIM_BDTR_MOE;
     htim->Instance->CR1 &= ~TIM_CR1_CEN;
     htim->Instance->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC4E);
 }
 
+/** @brief Enable the already configured TIM1 PWM outputs. */
 static void phase_pwm_gate_outputs_on(TIM_HandleTypeDef *htim) {
     htim->Instance->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC4E);
     htim->Instance->BDTR |= TIM_BDTR_MOE;
     htim->Instance->CR1 |= TIM_CR1_CEN;
 }
 
+/** @brief Apply frequency, gap, phase and initial duty to a timer. */
 static pwm_status_t phase_pwm_apply_internal(TIM_HandleTypeDef *htim,
                                               uint32_t frequency_hz,
                                               uint8_t duty_percent,
@@ -105,6 +111,7 @@ static pwm_status_t phase_pwm_apply_internal(TIM_HandleTypeDef *htim,
     return PWM_OK;
 }
 
+/** @brief Initialize the PWM owner in an output-disabled state. */
 pwm_status_t phase_pwm_init(void) {
     if (htim1.Instance != TIM1) {
         return PWM_ERR_ARGUMENT;
@@ -116,6 +123,7 @@ pwm_status_t phase_pwm_init(void) {
     return PWM_OK;
 }
 
+/** @brief Configure center-aligned PWM frequency, duty and minimum gap. */
 pwm_status_t phase_pwm_configure(uint32_t frequency_hz,
                                  uint8_t duty_percent,
                                  uint32_t deadtime_ns) {
@@ -128,11 +136,12 @@ pwm_status_t phase_pwm_configure(uint32_t frequency_hz,
     return status;
 }
 
-pwm_status_t phase_pwm_set_duty(uint8_t duty_percent) {
+/** @brief Update preloaded PWM duty without starting or stopping TIM1. */
+pwm_status_t phase_pwm_set_duty_permille(uint16_t duty_permille) {
     if (!phase_pwm_is_configured) {
         return PWM_ERR_NOT_CONFIGURED;
     }
-    if (duty_percent > PHASE_PWM_MAX_DUTY_PERCENT) {
+    if (duty_permille > PHASE_PWM_MAX_DUTY_PERMILLE) {
         return PWM_ERR_DUTY;
     }
 
@@ -144,9 +153,9 @@ pwm_status_t phase_pwm_set_duty(uint8_t duty_percent) {
         return PWM_ERR_NOT_CONFIGURED;
     }
 
-    if (duty_percent > 0u) {
+    if (duty_permille > 0u) {
         const uint32_t requested_pulse_ticks =
-            ((uint32_t)duty_percent * half_period_ticks + 50u) / 100u;
+            ((uint32_t)duty_permille * half_period_ticks + 500u) / 1000u;
         const uint32_t max_pulse_ticks =
             (half_period_ticks - phase_pwm_deadtime_ticks) / 2u;
 
@@ -166,6 +175,12 @@ pwm_status_t phase_pwm_set_duty(uint8_t duty_percent) {
     return PWM_OK;
 }
 
+/** @brief Compatibility wrapper accepting duty in whole percent. */
+pwm_status_t phase_pwm_set_duty(uint8_t duty_percent) {
+    return phase_pwm_set_duty_permille((uint16_t)duty_percent * 10u);
+}
+
+/** @brief Enable TIM1 outputs using the last configured duty. */
 pwm_status_t phase_pwm_start(void) {
     if (!phase_pwm_is_configured) {
         return PWM_ERR_NOT_CONFIGURED;
@@ -176,6 +191,7 @@ pwm_status_t phase_pwm_start(void) {
     return PWM_OK;
 }
 
+/** @brief Disable TIM1 outputs and preload both channels to zero power. */
 pwm_status_t phase_pwm_stop(void) {
     TIM_HandleTypeDef *htim = &htim1;
     pwm_status_t status = phase_pwm_check_handle(htim);

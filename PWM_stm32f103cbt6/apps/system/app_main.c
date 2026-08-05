@@ -8,6 +8,8 @@
 #include "blc_service.h"
 #include "blc_control.h"
 #include "blc_uart_control.h"
+#include "dcdc_power.h"
+#include "dcdc_config.h"
 
 #ifndef BLC_SYSTEM_TEST_ENABLED
 #define BLC_SYSTEM_TEST_ENABLED 0
@@ -22,13 +24,13 @@ volatile uint32_t g_tick_10ms = 0;
 volatile uint32_t g_tick_100ms = 0;
 volatile uint32_t g_tick_1s = 0;
 
-#define HW_TEST_PWM_FREQ_HZ   160000U
+#define HW_TEST_PWM_FREQ_HZ   DCDC_PWM_FREQUENCY_HZ
 #define HW_TEST_PWM_DEADTIME  100U
-#define HW_TEST_STARTUP_DUTY  2U
+#define HW_TEST_STARTUP_DUTY  DCDC_DUTY_MIN_PERMILLE / 10U
 #define HW_TEST_MUX_Y         0U
 #define HW_TEST_ADC_RAW_MIN   0U
 #define HW_TEST_ADC_RAW_MAX   260U
-#define HW_TEST_MAX_DUTY      45U
+#define HW_TEST_MAX_DUTY      DCDC_DUTY_MAX_PERMILLE / 10U
 #define HW_TEST_ADC_PERIOD_MS 2U
 #define HW_TEST_LOG_PERIOD_MS 500U
 
@@ -181,6 +183,11 @@ void app_main_init(void)
         Error_Handler();
     }
     LOGI("APP", "phase pwm configured\r\n");
+    if (!DCDC_PowerInit()) {
+        LOGE("DCDC", "power manager init failed\r\n");
+        Error_Handler();
+    }
+    LOGI("APP", "dcdc power manager initialized\r\n");
     if (BLC_Service_Init() != BLC_OK) {
         LOGE("BLC", "HC595/route init failed\r\n");
         Error_Handler();
@@ -217,6 +224,7 @@ void app_main_loop(void)
 #if BLC_CONTROL_ENABLED
     BLC_Control_Process(now_ms);
 #endif
+    DCDC_PowerProcess(now_ms);
 #if BLC_SYSTEM_TEST_ENABLED
     blc_system_test_process(now_ms);
 #endif

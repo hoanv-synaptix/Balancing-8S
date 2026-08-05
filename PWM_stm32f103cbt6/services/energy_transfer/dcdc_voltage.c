@@ -1,117 +1,148 @@
 #include "dcdc_voltage.h"
+
 #include "main.h"
 #include "bms_data.h"
 #include "adc.h"
+#include "dcdc_config.h"
 #include "dcdc_current.h"
-#include "stm32f103xb.h"
 
 extern ADC_HandleTypeDef hadc1;
-extern ADC_HandleTypeDef hadc2;
 extern DMA_HandleTypeDef hdma_adc1;
 extern TIM_HandleTypeDef htim3;
 
-#define DCDC_V_DMA_SIZE  10   /* 10 samples @ 100μs = 1ms effective rate */
+static uint16_t s_voltage_buffer[DCDC_VOLTAGE_DMA_SAMPLE_COUNT];
+static volatile bool s_configured;
+static volatile bool s_running;
+static volatile uint32_t s_sequence;
+static volatile uint32_t s_timestamp_us;
 
-static uint16_t s_dcdc_v_buf[DCDC_V_DMA_SIZE];
-static volatile bool s_running = false;
+/** @brief Configure ADC1/TIM3 for the PA6 voltage feedback path. */
+static void dcdc_voltage_configure_adc(void)
+{
+    ADC1->CR2 = (ADC1->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG)) |
+                (0x2U << 17) |
+                (0x1U << 20);
+    ADC1->CR1 &= ~(ADC_CR1_SCAN | ADC_CR1_EOSIE);
+    ADC1->SQR1 = 0U;
+    ADC1->SMPR2 &= ~(7U << (DCDC_VOLTAGE_ADC_CHANNEL * 3U));
+    ADC1->SMPR2 |= (6U << (DCDC_VOLTAGE_ADC_CHANNEL * 3U));
+}
 
-/* DMA transfer complete callback (fires when all 10 samples are collected).
- * Average the buffer and store to g_bms. */
-void HAL_DMAConvCpltCallback(DMA_HandleTypeDef *hdma) {
-    (void)hdma;
-    uint32_t sum = 0;
-    for (int i = 0; i < DCDC_V_DMA_SIZE; i++) {
-        sum += s_dcdc_v_buf[i];
+/** @brief Restore ADC1 software-trigger configuration for BLC ownership. */
+static void dcdc_voltage_restore_adc_software(void)
+{
+    ADC1->CR2 &= ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG);
+    ADC1->CR1 &= ~ADC_CR1_EOSIE;
+}
+
+/** @brief Publish an ADC1 DMA block only when it belongs to DCDC voltage. */
+void HAL_DMAConvCpltCallback(DMA_HandleTypeDef *hdma)
+{
+    if (hdma != &hdma_adc1) {
+        return;
     }
-    g_bms.adc_dcdc_voltage = (uint16_t)(sum / DCDC_V_DMA_SIZE);
+
+    uint32_t sum = 0U;
+    for (uint32_t index = 0U;
+         index < DCDC_VOLTAGE_DMA_SAMPLE_COUNT;
+         index++) {
+        sum += s_voltage_buffer[index];
+    }
+    g_bms.adc_dcdc_voltage =
+        (uint16_t)(sum / DCDC_VOLTAGE_DMA_SAMPLE_COUNT);
+    s_sequence++;
+    s_timestamp_us = HAL_GetTick() * 1000UL;
 }
 
-/* Configure ADC1 for TIM3_TRGO external trigger, single channel (IN6 DCDC V).
- * Uses direct register access — does NOT touch the HAL handle to preserve
- * the cell-scan channel configuration used by adc_scan_8cells(). */
-static void dcdc_v_configure_adc(void) {
-    /* Trigger: TIM3_TRGO (ADC_EXTSEL = 0b010 for TIM3 TRGO).
-     * F1 uses ADC_CR2_EXTTRIG bit 20 to enable external trigger. */
-    ADC1->CR2 = (ADC1->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG))
-                | (0x2U << 17)     /* EXTSEL = 010 (TIM3 TRGO) */
-                | (0x1U << 20);   /* EXTEN = 01 (rising edge) + EXTTRIG enabled */
-
-    /* Single-channel, scan disabled. */
-    ADC1->CR1 = (ADC1->CR1 & ~(ADC_CR1_SCAN | ADC_CR1_EOSIE));
-
-    /* Sequencer: single rank. */
-    ADC1->SQR1 = 0;  /* L[3:0] = 0 → 1 conversion */
-
-    /* Sample time for channel 6 (IN6): 239.5 cycles (~26.6μs at 9MHz ADCCLK, max on F1). */
-    ADC1->SMPR2 &= ~(7U << (6 * 3));
-    ADC1->SMPR2 |= (6U << (6 * 3));  /* 0b110 = 239.5 cycles */
-}
-
-/* Restore ADC1 to software-trigger mode for adc_scan_8cells(). */
-static void dcdc_v_restore_adc_software(void) {
-    ADC1->CR2 = (ADC1->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG));
-    ADC1->CR1 &= ~(ADC_CR1_EOSIE);
-}
-
-void dcdc_voltage_init(void) {
-    /* TIM3: 72MHz / 72 = 1MHz → ARR 100-1 = 100μs per update.
-     * Update event → TRGO → ADC1 external trigger.
-     * TIM3 is free: main.c doesn't use it (only TIM1/2/4 are configured). */
+/** @brief Configure PA6 acquisition without starting the DCDC plant. */
+void dcdc_voltage_init(void)
+{
     HAL_TIM_Base_Stop(&htim3);
 
     htim3.Instance = TIM3;
-    htim3.Init.Prescaler = 72 - 1;
+    htim3.Init.Prescaler = 72U - 1U;
     htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-    htim3.Init.Period = 100 - 1;
+    htim3.Init.Period = 100U - 1U;
     htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
-    if (HAL_TIM_Base_Init(&htim3) != HAL_OK) { while (1); }
+    if (HAL_TIM_Base_Init(&htim3) != HAL_OK) {
+        s_configured = false;
+        return;
+    }
 
-    TIM_MasterConfigTypeDef mcfg = {0};
-    mcfg.MasterOutputTrigger = TIM_TRGO_UPDATE;
-    mcfg.MasterSlaveMode = TIM_MASTERSLAVEMODE_ENABLE;
-    if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &mcfg) != HAL_OK) { while (1); }
+    TIM_MasterConfigTypeDef master_config = {0};
+    master_config.MasterOutputTrigger = TIM_TRGO_UPDATE;
+    master_config.MasterSlaveMode = TIM_MASTERSLAVEMODE_ENABLE;
+    if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &master_config) !=
+        HAL_OK) {
+        s_configured = false;
+        return;
+    }
 
-    /* Configure ADC1 for TIM3 external trigger. */
-    dcdc_v_configure_adc();
+    dcdc_voltage_configure_adc();
 
-    /* DMA1 Channel1: CIRCULAR mode, 10 samples.
-     * MX_ADC1_DMA_Init() was already called by adc_init() (Mode=NORMAL).
-     * We change Mode to CIRCULAR here. */
     hdma_adc1.Instance = DMA1_Channel1;
     hdma_adc1.Init.Mode = DMA_CIRCULAR;
-    if (HAL_DMA_Init(&hdma_adc1) != HAL_OK) { while (1); }
-
+    if (HAL_DMA_Init(&hdma_adc1) != HAL_OK) {
+        s_configured = false;
+        return;
+    }
     __HAL_LINKDMA(&hadc1, DMA_Handle, hdma_adc1);
 
     HAL_NVIC_SetPriority(DMA1_Channel1_IRQn, 5, 0);
     HAL_NVIC_EnableIRQ(DMA1_Channel1_IRQn);
-
-    /* Init DCDC current DMA (ADC2) — done before starting timers. */
     dcdc_current_init();
 
-    /* Start both DCDC V (ADC1) and DCDC I (ADC2) together. */
-    HAL_TIM_Base_Start(&htim3);
-    HAL_ADC_Start_DMA(&hadc1, (uint32_t *)s_dcdc_v_buf, DCDC_V_DMA_SIZE);
-    dcdc_current_start();
-    s_running = true;
-}
-
-void dcdc_voltage_stop(void) {
-    if (!s_running) return;
-    /* Stop both ADC1 (voltage) and ADC2 (current) together. */
-    HAL_ADC_Stop_DMA(&hadc1);
-    dcdc_current_stop();
-    HAL_TIM_Base_Stop(&htim3);
+    s_sequence = 0U;
+    s_timestamp_us = 0U;
     s_running = false;
-    dcdc_v_restore_adc_software();
+    s_configured = true;
 }
 
-void dcdc_voltage_start(void) {
-    if (s_running) return;
-    dcdc_v_configure_adc();
-    HAL_TIM_Base_Start(&htim3);
-    HAL_ADC_Start_DMA(&hadc1, (uint32_t *)s_dcdc_v_buf, DCDC_V_DMA_SIZE);
+/** @brief Start TIM3-triggered ADC1 acquisition for PA6. */
+void dcdc_voltage_start(void)
+{
+    /* PLECS measurement block: enable the Vout feedback acquisition path. */
+    if (!s_configured || s_running) {
+        return;
+    }
+    dcdc_voltage_configure_adc();
+    (void)HAL_TIM_Base_Start(&htim3);
+    (void)HAL_ADC_Start_DMA(&hadc1,
+                           (uint32_t *)s_voltage_buffer,
+                           DCDC_VOLTAGE_DMA_SAMPLE_COUNT);
     dcdc_current_start();
     s_running = true;
+}
+
+/** @brief Stop PA6 acquisition before ADC1 is handed to BLC. */
+void dcdc_voltage_stop(void)
+{
+    /* PLECS measurement block: disable Vout acquisition before BLC route
+     * ownership is granted to ADC1. */
+    if (!s_running) {
+        return;
+    }
+    (void)HAL_ADC_Stop_DMA(&hadc1);
+    dcdc_current_stop();
+    (void)HAL_TIM_Base_Stop(&htim3);
+    s_running = false;
+    dcdc_voltage_restore_adc_software();
+}
+
+/** @brief Read the latest sequence-stamped PA6 voltage sample. */
+bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample)
+{
+    /* Output of the PLECS Vout sensor block, already converted to mV and
+     * tagged with sequence/timestamp for stale-sample protection. */
+    if (sample == NULL || s_sequence == 0U) {
+        return false;
+    }
+    sample->raw = g_bms.adc_dcdc_voltage;
+    sample->voltage_mv = DCDC_ConvertPa6ToVoutMv(sample->raw,
+                                                 adc_get_vdd_uv());
+    sample->sequence = s_sequence;
+    sample->timestamp_us = s_timestamp_us;
+    sample->valid = true;
+    return true;
 }
