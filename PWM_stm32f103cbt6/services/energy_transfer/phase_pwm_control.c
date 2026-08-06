@@ -63,12 +63,12 @@ static pwm_status_t phase_pwm_check_handle(TIM_HandleTypeDef *htim) {
 static void phase_pwm_gate_outputs_off(TIM_HandleTypeDef *htim) {
     htim->Instance->BDTR &= ~TIM_BDTR_MOE;
     htim->Instance->CR1 &= ~TIM_CR1_CEN;
-    htim->Instance->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC4E);
+    htim->Instance->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC3E | TIM_CCER_CC4E);
 }
 
 /** @brief Enable the already configured TIM1 PWM outputs. */
 static void phase_pwm_gate_outputs_on(TIM_HandleTypeDef *htim) {
-    htim->Instance->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC4E);
+    htim->Instance->CCER |= (TIM_CCER_CC1E | TIM_CCER_CC3E | TIM_CCER_CC4E);
     htim->Instance->BDTR |= TIM_BDTR_MOE;
     htim->Instance->CR1 |= TIM_CR1_CEN;
 }
@@ -95,11 +95,15 @@ static pwm_status_t phase_pwm_apply_internal(TIM_HandleTypeDef *htim,
 
     phase_pwm_gate_outputs_off(htim);
     htim->Instance->CR1 |= TIM_CR1_ARPE;
+    htim->Instance->CCMR2 = (htim->Instance->CCMR2 & ~TIM_CCMR2_OC3M) |
+                            (6U << TIM_CCMR2_OC3M_Pos);
     __HAL_TIM_ENABLE_OCxPRELOAD(htim, TIM_CHANNEL_1);
+    __HAL_TIM_ENABLE_OCxPRELOAD(htim, TIM_CHANNEL_3);
     __HAL_TIM_ENABLE_OCxPRELOAD(htim, TIM_CHANNEL_4);
     __HAL_TIM_SET_PRESCALER(htim, config.prescaler);
     __HAL_TIM_SET_AUTORELOAD(htim, config.arr);
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_1, config.ccr_ch1);
+    __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_3, config.arr / 2U);
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_4, config.ccr_ch4);
 
     if (HAL_TIM_GenerateEvent(htim, TIM_EVENTSOURCE_UPDATE) != HAL_OK) {
