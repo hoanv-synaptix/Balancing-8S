@@ -89,6 +89,12 @@ bool DCDC_PowerRequestStop(void);
  */
 void DCDC_PowerProcess(uint32_t now_ms);
 
+/** @brief Fast inline duty accessor for 80kHz ISR PWM updates. */
+uint16_t DCDC_PowerGetDutyFast(void);
+
+/** @brief Execute the 80 kHz fast CC tick and schedule the 10 kHz CV tick. */
+void DCDC_PowerControlTick(uint32_t now_us);
+
 /**
  * @brief Request a PWM-off gap for exclusive BLC/ADC1 measurement.
  * @return true if the current state can enter the gap.

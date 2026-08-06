@@ -66,11 +66,11 @@ bool DCDC_ControllerSetCurrentReference(int32_t current_reference_ma);
 
 /**
  * @brief Set outer voltage-loop reference.
- * @param voltage_reference_mv  Requested Vout in millivolts.
+ * @param voltage_setpoint_mv  Requested DCDC Vout in millivolts.
  * @return true when non-negative and accepted.
  * @sideeffect Resets the voltage PI integrator.
  */
-bool DCDC_ControllerSetVoltageReference(int32_t voltage_reference_mv);
+bool DCDC_ControllerSetVoltageSetpoint(int32_t voltage_setpoint_mv);
 
 /**
  * @brief Reset both loops and force the calculated duty to zero.
@@ -109,5 +109,14 @@ bool DCDC_ControllerGetStatus(DCDC_ControllerStatus_t *status);
  * @return Duty in permille, within the configured 0..450 range.
  */
 uint16_t DCDC_ControllerGetDutyCommandPermille(void);
+
+/** @brief Run the division-free 80 kHz inner current-loop path. */
+DCDC_ControllerResult_t DCDC_ControllerFastCurrentTick(uint16_t current_raw,
+                                                        uint16_t voltage_raw,
+                                                        uint32_t now_us);
+
+/** @brief Run the slower outer voltage loop from the latest PA6 raw sample. */
+DCDC_ControllerResult_t DCDC_ControllerSlowVoltageTick(uint16_t voltage_raw,
+                                                        uint32_t now_us);
 
 #endif

@@ -5,53 +5,82 @@
 #include "adc.h"
 #include "dcdc_config.h"
 #include "dcdc_current.h"
+#include "dcdc_power.h"
+#include "phase_pwm.h"
 
 extern ADC_HandleTypeDef hadc1;
 extern DMA_HandleTypeDef hdma_adc1;
 extern TIM_HandleTypeDef htim3;
 
-static uint16_t s_voltage_buffer[DCDC_VOLTAGE_DMA_SAMPLE_COUNT];
+static uint32_t s_voltage_buffer[DCDC_VOLTAGE_DMA_SAMPLE_COUNT];
 static volatile bool s_configured;
 static volatile bool s_running;
 static volatile uint32_t s_sequence;
 static volatile uint32_t s_timestamp_us;
+static uint64_t s_timestamp_ns;
 
 /** @brief Configure ADC1/TIM3 for the PA6 voltage feedback path. */
 static void dcdc_voltage_configure_adc(void)
 {
+    hadc1.Init.ExternalTrigConv = ADC_EXTERNALTRIGCONV_T3_TRGO;
+
     ADC1->CR2 = (ADC1->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG)) |
-                (0x2U << 17) |
+                (DCDC_ADC1_EXTSEL_TIM3_TRGO << 17) |
                 (0x1U << 20);
     ADC1->CR1 &= ~(ADC_CR1_SCAN | ADC_CR1_EOSIE);
     ADC1->SQR1 = 0U;
+    ADC1->SQR3 = DCDC_VOLTAGE_ADC_CHANNEL;
     ADC1->SMPR2 &= ~(7U << (DCDC_VOLTAGE_ADC_CHANNEL * 3U));
-    ADC1->SMPR2 |= (6U << (DCDC_VOLTAGE_ADC_CHANNEL * 3U));
+    ADC1->SMPR2 |= (2U << (DCDC_VOLTAGE_ADC_CHANNEL * 3U));
+
+    /* ADC2 is the slave in regular simultaneous mode. */
+    ADC2->CR1 &= ~ADC_CR1_SCAN;
+    ADC2->SQR1 = 0U;
+    ADC2->SQR3 = DCDC_CURRENT_ADC_CHANNEL;
+    ADC2->SMPR2 &= ~(7U << (DCDC_CURRENT_ADC_CHANNEL * 3U));
+    ADC2->SMPR2 |= (2U << (DCDC_CURRENT_ADC_CHANNEL * 3U));
+
+    /* Set Dual Mode directly without calling HAL_ADCEx_MultiModeConfigChannel
+     * which fails if ADON is already set. */
+    ADC1->CR1 = (ADC1->CR1 & ~ADC_CR1_DUALMOD) | ADC_DUALMODE_REGSIMULT;
 }
 
 /** @brief Restore ADC1 software-trigger configuration for BLC ownership. */
 static void dcdc_voltage_restore_adc_software(void)
 {
+    hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
     ADC1->CR2 &= ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG);
     ADC1->CR1 &= ~ADC_CR1_EOSIE;
 }
 
-/** @brief Publish an ADC1 DMA block only when it belongs to DCDC voltage. */
-void HAL_DMAConvCpltCallback(DMA_HandleTypeDef *hdma)
+/**
+ * @brief Publish an ADC1 DMA block only when it belongs to DCDC voltage.
+ *
+ * HAL_ADC_Start_DMA() routes the DMA transfer-complete event through the
+ * ADC handle callback.  Using HAL_DMAConvCpltCallback() here does not update
+ * the voltage sequence on STM32F1, so PA6 appears permanently stale even
+ * though ADC1 may still be converting.
+ *
+ * @param hadc ADC handle that completed its DMA conversion block.
+ */
+static uint32_t s_adc_v_sum = 0U;
+static uint32_t s_adc_i_sum = 0U;
+static uint8_t s_oversample_count = 0U;
+
+void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
-    if (hdma != &hdma_adc1) {
+    if (hadc != &hadc1) {
         return;
     }
 
-    uint32_t sum = 0U;
-    for (uint32_t index = 0U;
-         index < DCDC_VOLTAGE_DMA_SAMPLE_COUNT;
-         index++) {
-        sum += s_voltage_buffer[index];
-    }
-    g_bms.adc_dcdc_voltage =
-        (uint16_t)(sum / DCDC_VOLTAGE_DMA_SAMPLE_COUNT);
+    const uint32_t packed_sample = s_voltage_buffer[0];
+    g_bms.adc_dcdc_voltage = (uint16_t)(packed_sample & 0x0FFFU);
+    const uint16_t current_raw = (uint16_t)((packed_sample >> 16) & 0x0FFFU);
+
     s_sequence++;
-    s_timestamp_us = HAL_GetTick() * 1000UL;
+    s_timestamp_us = (uint32_t)(HAL_GetTick() * 1000UL);
+    dcdc_current_publish_raw(current_raw, s_timestamp_us);
+    DCDC_PowerControlTick(s_timestamp_us);
 }
 
 /** @brief Configure PA6 acquisition without starting the DCDC plant. */
@@ -60,9 +89,10 @@ void dcdc_voltage_init(void)
     HAL_TIM_Base_Stop(&htim3);
 
     htim3.Instance = TIM3;
-    htim3.Init.Prescaler = 72U - 1U;
+    htim3.Init.Prescaler = 0U;
     htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-    htim3.Init.Period = 100U - 1U;
+    htim3.Init.Period = (HAL_RCC_GetPCLK1Freq() * 2UL /
+                        DCDC_ADC_SAMPLE_FREQUENCY_HZ) - 1UL;
     htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
     if (HAL_TIM_Base_Init(&htim3) != HAL_OK) {
@@ -82,7 +112,13 @@ void dcdc_voltage_init(void)
     dcdc_voltage_configure_adc();
 
     hdma_adc1.Instance = DMA1_Channel1;
+    hdma_adc1.Init.Direction = DMA_PERIPH_TO_MEMORY;
+    hdma_adc1.Init.PeriphInc = DMA_PINC_DISABLE;
+    hdma_adc1.Init.MemInc = DMA_MINC_DISABLE;
+    hdma_adc1.Init.PeriphDataAlignment = DMA_PDATAALIGN_WORD;
+    hdma_adc1.Init.MemDataAlignment = DMA_MDATAALIGN_WORD;
     hdma_adc1.Init.Mode = DMA_CIRCULAR;
+    hdma_adc1.Init.Priority = DMA_PRIORITY_HIGH;
     if (HAL_DMA_Init(&hdma_adc1) != HAL_OK) {
         s_configured = false;
         return;
@@ -94,7 +130,11 @@ void dcdc_voltage_init(void)
     dcdc_current_init();
 
     s_sequence = 0U;
+    s_timestamp_ns = 0U;
     s_timestamp_us = 0U;
+    s_adc_v_sum = 0U;
+    s_adc_i_sum = 0U;
+    s_oversample_count = 0U;
     s_running = false;
     s_configured = true;
 }
@@ -107,11 +147,23 @@ void dcdc_voltage_start(void)
         return;
     }
     dcdc_voltage_configure_adc();
-    (void)HAL_TIM_Base_Start(&htim3);
-    (void)HAL_ADC_Start_DMA(&hadc1,
-                           (uint32_t *)s_voltage_buffer,
-                           DCDC_VOLTAGE_DMA_SAMPLE_COUNT);
     dcdc_current_start();
+    /* Align the ISR timestamp with the application HAL millisecond clock;
+     * subsequent samples advance by the fixed 12.5 us control period. */
+    s_timestamp_ns = (uint64_t)HAL_GetTick() * 1000000ULL;
+    s_timestamp_us = (uint32_t)(s_timestamp_ns / 1000ULL);
+    if (HAL_ADCEx_MultiModeStart_DMA(&hadc1,
+                                     s_voltage_buffer,
+                                     DCDC_VOLTAGE_DMA_SAMPLE_COUNT) !=
+        HAL_OK) {
+        dcdc_current_stop();
+        return;
+    }
+    if (HAL_TIM_Base_Start(&htim3) != HAL_OK) {
+        (void)HAL_ADCEx_MultiModeStop_DMA(&hadc1);
+        dcdc_current_stop();
+        return;
+    }
     s_running = true;
 }
 
@@ -123,7 +175,7 @@ void dcdc_voltage_stop(void)
     if (!s_running) {
         return;
     }
-    (void)HAL_ADC_Stop_DMA(&hadc1);
+    (void)HAL_ADCEx_MultiModeStop_DMA(&hadc1);
     dcdc_current_stop();
     (void)HAL_TIM_Base_Stop(&htim3);
     s_running = false;
@@ -145,4 +197,9 @@ bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample)
     sample->timestamp_us = s_timestamp_us;
     sample->valid = true;
     return true;
+}
+
+uint16_t dcdc_voltage_get_raw_fast(void)
+{
+    return g_bms.adc_dcdc_voltage;
 }

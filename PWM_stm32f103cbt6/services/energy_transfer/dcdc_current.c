@@ -3,13 +3,28 @@
 #include "main.h"
 #include "bms_data.h"
 #include "dcdc_config.h"
-
-extern ADC_HandleTypeDef hadc2;
+#include "adc.h"
 
 static volatile bool s_running;
 static volatile uint32_t s_sequence;
 static volatile uint32_t s_timestamp_us;
 static DCDC_AdcCalibration_t s_calibration;
+static volatile int32_t s_current_ma_per_raw_q16;
+
+static void dcdc_current_prepare_fast_scale(void)
+{
+    const uint32_t vdda_uv = (s_calibration.vdda_uv != 0U)
+        ? s_calibration.vdda_uv : adc_get_vdd_uv();
+    const uint64_t numerator = (uint64_t)vdda_uv * 1000ULL *
+                               DCDC_PA7_AMPLIFIER_GAIN_DEN *
+                               DCDC_PA7_CURRENT_CORRECTION_NUM * 65536ULL;
+    const uint64_t denominator = (uint64_t)DCDC_ADC_RESOLUTION_COUNTS *
+                                 DCDC_PA7_SHUNT_RESISTOR_UOHM *
+                                 DCDC_PA7_AMPLIFIER_GAIN_NUM *
+                                 DCDC_PA7_CURRENT_CORRECTION_DEN;
+    s_current_ma_per_raw_q16 = (denominator == 0U)
+        ? 0 : (int32_t)(numerator / denominator);
+}
 
 /** @brief Initialize PA7 current acquisition in the stopped state. */
 void dcdc_current_init(void)
@@ -17,7 +32,12 @@ void dcdc_current_init(void)
     s_running = false;
     s_sequence = 0U;
     s_timestamp_us = 0U;
-    s_calibration.valid = 0U;
+    s_calibration.vdda_uv = adc_get_vdd_uv();
+    s_calibration.current_offset_raw = 0;
+    s_calibration.current_gain_num = DCDC_PA7_CURRENT_CORRECTION_NUM;
+    s_calibration.current_gain_den = DCDC_PA7_CURRENT_CORRECTION_DEN;
+    s_calibration.valid = 1U;
+    dcdc_current_prepare_fast_scale();
 }
 
 /** @brief Enable scheduler-driven ADC2 current sampling. */
@@ -27,10 +47,8 @@ void dcdc_current_start(void)
         return;
     }
 
-    /* ADC2 is sampled by the scheduler.  STM32F1 does not provide an
-     * independent ADC2 DMA path in this design, so no DMA ownership is
-     * claimed here. */
-    ADC2->CR2 &= ~ADC_CR2_DMA;
+    /* ADC2 is the slave in ADC1/ADC2 regular-simultaneous mode.  ADC1 DMA
+     * publishes both PA6 and PA7 values from the same timer trigger. */
     s_running = true;
 }
 
@@ -41,32 +59,24 @@ void dcdc_current_stop(void)
         return;
     }
     s_running = false;
-    (void)HAL_ADC_Stop(&hadc2);
 }
 
 /** @brief Acquire one PA7 sample and publish a sequence-stamped result. */
 bool dcdc_current_process(void)
 {
-    /* PLECS current-sensor sampling point.  ADC2 is scheduled separately
-     * because this STM32F1 design does not use an ADC2 DMA stream. */
-    uint16_t raw;
+    /* Sampling is performed by the synchronized ADC1/ADC2 DMA path. */
+    return s_running;
+}
 
+/** @brief Publish the ADC2 half of a synchronized PA6/PA7 sample pair. */
+void dcdc_current_publish_raw(uint16_t raw, uint32_t timestamp_us)
+{
     if (!s_running) {
-        return false;
+        return;
     }
-    if (HAL_ADC_Start(&hadc2) != HAL_OK ||
-        HAL_ADC_PollForConversion(&hadc2,
-                                  DCDC_CURRENT_ADC_TIMEOUT_MS) != HAL_OK) {
-        (void)HAL_ADC_Stop(&hadc2);
-        return false;
-    }
-
-    raw = (uint16_t)HAL_ADC_GetValue(&hadc2);
-    (void)HAL_ADC_Stop(&hadc2);
     g_bms.adc_dcdc_current = (int16_t)raw;
     s_sequence++;
-    s_timestamp_us = HAL_GetTick() * 1000UL;
-    return true;
+    s_timestamp_us = timestamp_us;
 }
 
 /** @brief Read the latest calibrated PA7 current sample. */
@@ -79,7 +89,7 @@ bool dcdc_current_get_sample(DCDC_CurrentSample_t *sample)
     }
     sample->raw = g_bms.adc_dcdc_current;
     sample->current_ma = DCDC_ConvertPa7ToCurrentMa(
-        (uint16_t)sample->raw, &s_calibration);
+        (uint16_t)sample->raw, adc_get_vdd_uv(), &s_calibration);
     sample->sequence = s_sequence;
     sample->timestamp_us = s_timestamp_us;
     sample->valid = true;
@@ -94,7 +104,23 @@ bool dcdc_current_set_calibration(const DCDC_AdcCalibration_t *calibration)
         return false;
     }
     s_calibration = *calibration;
+    dcdc_current_prepare_fast_scale();
     return true;
+}
+
+uint16_t dcdc_current_get_raw_fast(void)
+{
+    return (uint16_t)g_bms.adc_dcdc_current;
+}
+
+int32_t dcdc_current_raw_to_ma_fast(uint16_t raw)
+{
+    const int32_t corrected_raw = (int32_t)raw -
+                                  s_calibration.current_offset_raw;
+    if (corrected_raw <= 0) {
+        return 0;
+    }
+    return (int32_t)(((int64_t)corrected_raw * s_current_ma_per_raw_q16) >> 16);
 }
 
 /** @brief Report whether PA7 current calibration is usable. */

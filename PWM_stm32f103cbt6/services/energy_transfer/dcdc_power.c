@@ -13,6 +13,9 @@ static DCDC_RuntimeConfig_t s_config;
 static DCDC_PowerStatus_t s_status;
 static uint32_t s_last_process_ms;
 static int32_t s_ramp_current_ma;
+static uint8_t s_fast_tick_divider;
+static volatile bool s_fast_fault_pending;
+static volatile DCDC_Fault_t s_fast_fault;
 
 /** @brief Force DCDC output safe and latch a power-manager fault. */
 static void dcdc_power_fault(DCDC_Fault_t fault, uint32_t now_ms)
@@ -41,6 +44,9 @@ bool DCDC_PowerInit(void)
     s_status.state_timestamp_ms = HAL_GetTick();
     s_last_process_ms = s_status.state_timestamp_ms;
     s_ramp_current_ma = 0;
+    s_fast_tick_divider = 0U;
+    s_fast_fault_pending = false;
+    s_fast_fault = DCDC_FAULT_NONE;
 
     dcdc_voltage_init();
     if (!DCDC_ControllerInit(&s_config)) {
@@ -98,7 +104,7 @@ bool DCDC_PowerRequestStart(void)
     /* PLECS enable/start command.  Hardware feedback and calibration must be
      * valid before the plant is allowed to receive PWM. */
     if (s_status.state != DCDC_STATE_IDLE ||
-        s_config.current_limit_ma <= 0 ||
+        s_config.current_max_ma <= 0 ||
         s_config.overcurrent_limit_ma <= 0 ||
         s_config.overvoltage_limit_mv <= 0 ||
         s_config.voltage_setpoint_mv <= 0 ||
@@ -171,21 +177,50 @@ void DCDC_PowerForceSafe(void)
     s_status.state_timestamp_ms = HAL_GetTick();
 }
 
-/** @brief Run the power state machine and apply the controller duty. */
+/** @brief Run lifecycle transitions outside the 80 kHz control interrupt. */
 void DCDC_PowerProcess(uint32_t now_ms)
 {
-    DCDC_CurrentSample_t current_sample;
-    DCDC_VoltageSample_t voltage_sample;
-    DCDC_ControllerResult_t result;
+    if (s_fast_fault_pending) {
+        s_fast_fault_pending = false;
+        dcdc_power_fault(s_fast_fault, now_ms);
+        return;
+    }
 
+    const bool urgent_state = s_status.state == DCDC_STATE_STOPPING ||
+                              s_status.state == DCDC_STATE_MEASUREMENT_GAP;
+    if (!urgent_state &&
+        (uint32_t)(now_ms - s_last_process_ms) < DCDC_SUPERVISOR_PERIOD_MS) {
+        return;
+    }
+
+    if (s_status.state != DCDC_STATE_IDLE &&
+        s_status.state != DCDC_STATE_FAULT &&
+        s_status.state != DCDC_STATE_STOPPING &&
+        s_status.state != DCDC_STATE_MEASUREMENT_GAP) {
+        DCDC_CurrentSample_t current_sample;
+        DCDC_VoltageSample_t voltage_sample;
+        const uint32_t now_us = now_ms * 1000UL;
+        const uint32_t elapsed_state_ms = now_ms - s_status.state_timestamp_ms;
+
+        if (elapsed_state_ms > 10U) {
+            if (!dcdc_current_get_sample(&current_sample) ||
+                !dcdc_voltage_get_sample(&voltage_sample) ||
+                (uint32_t)(now_us - current_sample.timestamp_us) >
+                    DCDC_ADC_STALE_TIMEOUT_US ||
+                (uint32_t)(now_us - voltage_sample.timestamp_us) >
+                    DCDC_ADC_STALE_TIMEOUT_US) {
+                dcdc_power_fault(DCDC_FAULT_ADC, now_ms);
+                return;
+            }
+        }
+    }
     if (s_status.state == DCDC_STATE_IDLE ||
         s_status.state == DCDC_STATE_FAULT) {
         return;
     }
 
     /* The power-state switch is the firmware equivalent of the PLECS power
-     * enable/stop state machine.  Only the feedback states below are allowed
-     * to reach ADC sampling and the controller. */
+     * enable/stop state machine.  ADC callbacks own the control calculation. */
     switch (s_status.state) {
     case DCDC_STATE_STOPPING:
     case DCDC_STATE_MEASUREMENT_GAP:
@@ -202,14 +237,18 @@ void DCDC_PowerProcess(uint32_t now_ms)
         return;
 
     case DCDC_STATE_OPEN_LOOP:
-        /* PLECS commissioning branch: fixed duty, no PI.  ADC acquisition is
-         * still required here so PA6/PA7 monitoring and OVP/OCP protection
-         * remain active during open-loop bring-up. */
         break;
 
     case DCDC_STATE_CC_START:
         /* PLECS soft-start branch: ramp Iref before entering CC or CV. */
         {
+            if (s_status.mode == DCDC_MODE_CC_CV) {
+                /* In cascade mode the outer CV PI owns Iref.  Start from
+                 * zero; do not inject a UART current reference into CV. */
+                s_ramp_current_ma = 0;
+                s_status.state = DCDC_STATE_CV_RUN;
+                break;
+            }
             const uint32_t elapsed_ms = now_ms -
                                         s_status.state_timestamp_ms;
             const uint32_t ramp_time_ms = s_config.soft_start_time_ms;
@@ -242,41 +281,48 @@ void DCDC_PowerProcess(uint32_t now_ms)
         return;
     }
 
-    /* Feedback states only: acquire fresh PA7/PA6 samples before running PI. */
-    (void)dcdc_current_process();
-    if (!dcdc_current_get_sample(&current_sample) ||
-        !dcdc_voltage_get_sample(&voltage_sample)) {
-        if ((uint32_t)(now_ms - s_status.state_timestamp_ms) >
-            DCDC_ADC_STALE_TIMEOUT_US / 1000UL) {
-            dcdc_power_fault(DCDC_FAULT_ADC, now_ms);
-        }
-        return;
+    if (s_status.mode != DCDC_MODE_CC_CV) {
+        /* The reference is produced by the 1 ms supervisor/ramp, not by the
+         * 80 kHz interrupt. */
+        s_status.current_reference_ma = s_ramp_current_ma;
+        (void)DCDC_ControllerSetCurrentReference(s_ramp_current_ma);
     }
 
-    (void)DCDC_ControllerSetCurrentReference(s_ramp_current_ma);
-    result = DCDC_ControllerProcess(&current_sample,
-                                     &voltage_sample,
-                                     now_ms * 1000UL);
-    if (result == DCDC_CONTROLLER_PROTECTION) {
-        DCDC_ControllerStatus_t controller_status;
-        (void)DCDC_ControllerGetStatus(&controller_status);
-        dcdc_power_fault(controller_status.voltage_protection_trip
-                             ? DCDC_FAULT_OVERVOLTAGE
-                             : DCDC_FAULT_OVERCURRENT,
-                         now_ms);
+    s_last_process_ms = now_ms;
+}
+
+/** @brief Execute the 80 kHz fast CC tick and schedule the 10 kHz CV tick. */
+void DCDC_PowerControlTick(uint32_t now_us)
+{
+    if (s_status.state != DCDC_STATE_OPEN_LOOP &&
+        s_status.state != DCDC_STATE_CC_START &&
+        s_status.state != DCDC_STATE_CC_RUN &&
+        s_status.state != DCDC_STATE_CV_RUN) {
         return;
     }
-    if (result == DCDC_CONTROLLER_STALE_SAMPLE) {
+    if (++s_fast_tick_divider >= 8U) {
+        s_fast_tick_divider = 0U;
+        if (DCDC_ControllerSlowVoltageTick(dcdc_voltage_get_raw_fast(),
+                                           now_us) == DCDC_CONTROLLER_PROTECTION) {
+            s_fast_fault = DCDC_FAULT_OVERVOLTAGE;
+            s_fast_fault_pending = true;
+        }
+    }
+
+    if (DCDC_ControllerFastCurrentTick(dcdc_current_get_raw_fast(),
+                                       dcdc_voltage_get_raw_fast(), now_us) ==
+        DCDC_CONTROLLER_PROTECTION) {
+        s_fast_fault = DCDC_FAULT_OVERCURRENT;
+        s_fast_fault_pending = true;
+        (void)phase_pwm_set_duty_permille_fast(DCDC_DUTY_MIN_PERMILLE);
         return;
     }
 
     s_status.duty_permille = DCDC_ControllerGetDutyCommandPermille();
-    s_status.current_reference_ma = s_ramp_current_ma;
-    if (phase_pwm_set_duty_permille(s_status.duty_permille) != PWM_OK) {
-        dcdc_power_fault(DCDC_FAULT_PWM, now_ms);
-        return;
+    if (phase_pwm_set_duty_permille_fast(s_status.duty_permille) != PWM_OK) {
+        s_fast_fault = DCDC_FAULT_PWM;
+        s_fast_fault_pending = true;
     }
-    s_last_process_ms = now_ms;
 }
 
 /** @brief Copy lifecycle state, fault, duty, and current reference. */
@@ -293,4 +339,9 @@ bool DCDC_PowerGetStatus(DCDC_PowerStatus_t *status)
 bool DCDC_PowerIsSafeToMeasure(void)
 {
     return s_status.state == DCDC_STATE_IDLE;
+}
+
+uint16_t DCDC_PowerGetDutyFast(void)
+{
+    return s_status.duty_permille;
 }

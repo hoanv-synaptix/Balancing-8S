@@ -13,17 +13,35 @@
 #define DCDC_ADC_VREFINT_NOMINAL_UV      1200000UL
 
 #define DCDC_VOLTAGE_ADC_CHANNEL         6U  /* ADC1_IN6 / PA6 */
-#define DCDC_CURRENT_ADC_CHANNEL         1U  /* ADC2_IN1 / PA7 */
+#define DCDC_CURRENT_ADC_CHANNEL         7U  /* ADC2_IN7 / PA7 */
 #define DCDC_CELL_ADC_CHANNEL            8U  /* ADC1_IN8 / PB0 */
+#define DCDC_ADC1_EXTSEL_TIM3_TRGO       4U  /* STM32F1 ADC EXTSEL[2:0] */
+#define DCDC_ADC_SAMPLE_FREQUENCY_HZ     40000UL
+#define DCDC_OVERSAMPLING_RATIO          1U
+#define DCDC_CONTROL_LOOP_FREQUENCY_HZ   40000UL
+#define DCDC_CONTROL_LOOP_PERIOD_NS      25000UL
+#define DCDC_CONTROL_LOOP_PERIOD_US      25UL
 
 #define DCDC_VOLTAGE_DIVIDER_TOP_OHM     150000UL
 #define DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM  10000UL
+#define DCDC_PA6_VOLTAGE_GAIN_NUM        (DCDC_VOLTAGE_DIVIDER_TOP_OHM + \
+                                          DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM)
+#define DCDC_PA6_VOLTAGE_GAIN_DEN        DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM
+
+/* PA7 current path: 10 mOhm shunt followed by an amplifier gain of 31.36. */
+#define DCDC_PA7_SHUNT_RESISTOR_UOHM      10000UL
+#define DCDC_PA7_AMPLIFIER_GAIN_NUM      3136UL
+#define DCDC_PA7_AMPLIFIER_GAIN_DEN      100UL
+/* Optional production correction applied after the physical conversion. */
+#define DCDC_PA7_CURRENT_CORRECTION_NUM   1L
+#define DCDC_PA7_CURRENT_CORRECTION_DEN   1L
 
 #define DCDC_CURRENT_LOOP_PERIOD_US      1000UL
-#define DCDC_VOLTAGE_LOOP_PERIOD_US      10000UL
+#define DCDC_VOLTAGE_LOOP_PERIOD_US      100UL
 #define DCDC_ADC_STALE_TIMEOUT_US        20000UL
+#define DCDC_SUPERVISOR_PERIOD_MS        1UL
 #define DCDC_CURRENT_ADC_TIMEOUT_MS      1U
-#define DCDC_VOLTAGE_DMA_SAMPLE_COUNT    10U
+#define DCDC_VOLTAGE_DMA_SAMPLE_COUNT    1U
 
 #define DCDC_SOFT_START_TIME_MS          100UL
 #define DCDC_SOFT_STOP_TIME_MS           100UL
@@ -67,6 +85,7 @@ typedef struct
     uint32_t vdda_uv;
     uint16_t vrefint_raw;
     int32_t current_offset_raw;
+    /* Optional correction multiplier; the physical PA7 gain is defined above. */
     int32_t current_gain_num;
     int32_t current_gain_den;
     uint32_t cell_gain_num;
@@ -78,7 +97,7 @@ typedef struct
 {
     int32_t voltage_setpoint_mv;
     int32_t current_setpoint_ma;
-    int32_t current_limit_ma;
+    int32_t current_max_ma;
     int32_t current_kp;
     int32_t current_ki;
     int32_t voltage_kp;
@@ -125,10 +144,12 @@ uint32_t DCDC_ConvertPa6ToVoutMv(uint16_t raw, uint32_t vdda_uv);
 /**
  * @brief Convert PA7 current-sense ADC count to current.
  * @param raw          PA7 ADC count.
- * @param calibration Valid offset/gain calibration structure.
+ * @param vdda_uv     VDDA reconstructed from VREFINT, in microvolts.
+ * @param calibration Optional offset/correction calibration structure.
  * @return Current in milliamperes; zero for invalid calibration.
  */
 int32_t DCDC_ConvertPa7ToCurrentMa(uint16_t raw,
+                                   uint32_t vdda_uv,
                                    const DCDC_AdcCalibration_t *calibration);
 
 /**

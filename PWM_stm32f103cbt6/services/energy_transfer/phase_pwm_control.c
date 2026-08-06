@@ -10,6 +10,7 @@ static bool phase_pwm_is_configured;
 /* STM32 center-aligned PWM period is 2 * ARR timer ticks. */
 static uint32_t phase_pwm_half_period_ticks;
 static uint32_t phase_pwm_deadtime_ticks;
+static uint32_t phase_pwm_fast_ticks_per_permille_q16;
 
 /** @brief Resolve the effective timer clock including APB timer doubling. */
 static uint32_t phase_pwm_get_timer_clock(TIM_HandleTypeDef *htim) {
@@ -107,6 +108,9 @@ static pwm_status_t phase_pwm_apply_internal(TIM_HandleTypeDef *htim,
     __HAL_TIM_SET_COUNTER(htim, 0u);
     phase_pwm_half_period_ticks = config.arr;
     phase_pwm_deadtime_ticks = config.deadtime_ticks;
+    phase_pwm_fast_ticks_per_permille_q16 =
+        (((phase_pwm_half_period_ticks - phase_pwm_deadtime_ticks) / 2U) * 65536UL) /
+        1000UL;
 
     return PWM_OK;
 }
@@ -172,6 +176,31 @@ pwm_status_t phase_pwm_set_duty_permille(uint16_t duty_permille) {
                           (pulse_ticks == 0u) ? (half_period_ticks + 1u)
                                               : (half_period_ticks - pulse_ticks));
 
+    return PWM_OK;
+}
+
+/** @brief Update CCR preload using precomputed arithmetic for fast ISR use. */
+pwm_status_t phase_pwm_set_duty_permille_fast(uint16_t duty_permille)
+{
+    if (!phase_pwm_is_configured || phase_pwm_half_period_ticks == 0U) {
+        return PWM_ERR_NOT_CONFIGURED;
+    }
+    if (duty_permille > PHASE_PWM_MAX_DUTY_PERMILLE) {
+        duty_permille = PHASE_PWM_MAX_DUTY_PERMILLE;
+    }
+
+    uint32_t pulse_ticks =
+        ((uint32_t)duty_permille * phase_pwm_fast_ticks_per_permille_q16) >> 16;
+    const uint32_t max_pulse_ticks =
+        (phase_pwm_half_period_ticks - phase_pwm_deadtime_ticks) / 2U;
+    if (pulse_ticks > max_pulse_ticks) {
+        pulse_ticks = max_pulse_ticks;
+    }
+
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, pulse_ticks);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4,
+                          (pulse_ticks == 0U) ? (phase_pwm_half_period_ticks + 1U)
+                                              : (phase_pwm_half_period_ticks - pulse_ticks));
     return PWM_OK;
 }
 

@@ -14,6 +14,10 @@ typedef struct
     int32_t output_max;
     uint32_t sample_period_us;
     uint8_t saturated;
+    /* Precomputed coefficients for the fixed-period fast control path. */
+    int64_t fast_integrator_q32;
+    int64_t kp_q32;
+    int64_t ki_dt_q32;
 } PI_Controller_t;
 
 typedef PI_Controller_t PI_Config_t;
@@ -42,6 +46,15 @@ void PI_Reset(PI_Controller_t *pi);
  * @sideeffect Updates integrator and saturation status.
  */
 int32_t PI_Update(PI_Controller_t *pi, int32_t error, uint32_t dt_us);
+
+/** @brief Execute one PI update with nanosecond timing precision. */
+int32_t PI_UpdateNs(PI_Controller_t *pi, int32_t error, uint32_t dt_ns);
+
+/** @brief Execute a precomputed fixed-period PI update without division. */
+int32_t PI_UpdateFast(PI_Controller_t *pi, int32_t error);
+
+/** @brief Prepare fixed-point coefficients for the fast PI period. */
+void PI_PrepareFast(PI_Controller_t *pi, uint32_t dt_ns);
 
 /**
  * @brief Change PI gains and clear historical state.

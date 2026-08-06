@@ -1,6 +1,8 @@
 #include "dcdc_controller.h"
 
 #include "pi_controller.h"
+#include "dcdc_current.h"
+#include "adc.h"
 
 #include <stddef.h>
 
@@ -9,6 +11,38 @@ static DCDC_ControllerStatus_t s_status;
 static PI_Controller_t s_current_pi;
 static PI_Controller_t s_voltage_pi;
 static uint32_t s_last_voltage_loop_us;
+static uint16_t s_overvoltage_limit_raw;
+static uint32_t s_voltage_mv_per_raw_q16;
+
+static void dcdc_controller_prepare_fast_protection(void)
+{
+    const uint32_t vdda_uv = adc_get_vdd_uv();
+    if (vdda_uv == 0U) {
+        s_overvoltage_limit_raw = 0U;
+        s_voltage_mv_per_raw_q16 = 0U;
+        return;
+    }
+
+    const uint64_t vdda_mv = (uint64_t)vdda_uv / 1000ULL;
+    const uint64_t num_q16 = vdda_mv * (uint64_t)DCDC_PA6_VOLTAGE_GAIN_NUM * 65536ULL;
+    const uint64_t den_q16 = (uint64_t)DCDC_ADC_RESOLUTION_COUNTS * (uint64_t)DCDC_PA6_VOLTAGE_GAIN_DEN;
+    s_voltage_mv_per_raw_q16 = (den_q16 == 0ULL) ? 0U : (uint32_t)(num_q16 / den_q16);
+
+    if (s_config.overvoltage_limit_mv <= 0) {
+        s_overvoltage_limit_raw = 0U;
+        return;
+    }
+    const uint64_t numerator = (uint64_t)s_config.overvoltage_limit_mv *
+                               1000ULL * DCDC_ADC_RESOLUTION_COUNTS *
+                               DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM;
+    const uint64_t denominator = (uint64_t)vdda_uv *
+                                 DCDC_PA6_VOLTAGE_GAIN_NUM;
+    uint64_t raw = (denominator == 0U) ? 0U : numerator / denominator;
+    if (raw > DCDC_ADC_RESOLUTION_COUNTS) {
+        raw = DCDC_ADC_RESOLUTION_COUNTS;
+    }
+    s_overvoltage_limit_raw = (uint16_t)raw;
+}
 
 /** @brief Build the inner CC and outer CV PI instances from runtime config. */
 static void dcdc_controller_init_pi(void)
@@ -21,7 +55,7 @@ static void dcdc_controller_init_pi(void)
         .integrator_max = DCDC_DUTY_MAX_PERMILLE,
         .output_min = DCDC_DUTY_MIN_PERMILLE,
         .output_max = s_config.duty_max_permille,
-        .sample_period_us = DCDC_CURRENT_LOOP_PERIOD_US,
+        .sample_period_us = DCDC_CONTROL_LOOP_PERIOD_NS / 1000UL,
         .saturated = 0U
     };
     const PI_Config_t voltage_config = {
@@ -29,14 +63,16 @@ static void dcdc_controller_init_pi(void)
         .ki = s_config.voltage_ki,
         .integrator = 0,
         .integrator_min = 0,
-        .integrator_max = s_config.current_limit_ma,
+        .integrator_max = s_config.current_max_ma,
         .output_min = 0,
-        .output_max = s_config.current_limit_ma,
+        .output_max = s_config.current_max_ma,
         .sample_period_us = DCDC_VOLTAGE_LOOP_PERIOD_US,
         .saturated = 0U
     };
     PI_Init(&s_current_pi, &current_config);
     PI_Init(&s_voltage_pi, &voltage_config);
+    PI_PrepareFast(&s_current_pi, DCDC_CONTROL_LOOP_PERIOD_NS);
+    dcdc_controller_prepare_fast_protection();
 }
 
 /** @brief Initialize the cascade controller in a reset, zero-duty state. */
@@ -74,6 +110,10 @@ bool DCDC_ControllerSetMode(DCDC_ControlMode_t mode)
         return false;
     }
     s_status.mode = mode;
+    if (mode == DCDC_CONTROL_MODE_CC_CV) {
+        /* Iref is generated only by the outer CV PI in cascade mode. */
+        s_status.current_reference_ma = 0;
+    }
     PI_Reset(&s_current_pi);
     PI_Reset(&s_voltage_pi);
     return true;
@@ -84,7 +124,7 @@ bool DCDC_ControllerSetCurrentReference(int32_t current_reference_ma)
 {
     /* PLECS current-reference input to the inner CC controller. */
     if (current_reference_ma < 0 ||
-        current_reference_ma > s_config.current_limit_ma) {
+        current_reference_ma > s_config.current_max_ma) {
         return false;
     }
     s_status.current_reference_ma = current_reference_ma;
@@ -92,13 +132,13 @@ bool DCDC_ControllerSetCurrentReference(int32_t current_reference_ma)
 }
 
 /** @brief Set the outer-loop voltage reference in millivolts. */
-bool DCDC_ControllerSetVoltageReference(int32_t voltage_reference_mv)
+bool DCDC_ControllerSetVoltageSetpoint(int32_t voltage_setpoint_mv)
 {
     /* PLECS voltage-reference input to the outer CV controller. */
-    if (voltage_reference_mv < 0) {
+    if (voltage_setpoint_mv < 0) {
         return false;
     }
-    s_config.voltage_setpoint_mv = voltage_reference_mv;
+    s_config.voltage_setpoint_mv = voltage_setpoint_mv;
     PI_Reset(&s_voltage_pi);
     return true;
 }
@@ -180,8 +220,8 @@ DCDC_ControllerResult_t DCDC_ControllerProcess(
         {
             const int32_t current_error = s_status.current_reference_ma -
                                            current_sample->current_ma;
-            s_status.duty_command_permille = (uint16_t)PI_Update(
-                &s_current_pi, current_error, DCDC_CURRENT_LOOP_PERIOD_US);
+            s_status.duty_command_permille = (uint16_t)PI_UpdateNs(
+                &s_current_pi, current_error, DCDC_CONTROL_LOOP_PERIOD_NS);
         }
         break;
 
@@ -194,8 +234,8 @@ DCDC_ControllerResult_t DCDC_ControllerProcess(
                 (int32_t)voltage_sample->voltage_mv;
             s_status.current_reference_ma = PI_Update(
                 &s_voltage_pi, voltage_error, DCDC_VOLTAGE_LOOP_PERIOD_US);
-            if (s_status.current_reference_ma > s_config.current_limit_ma) {
-                s_status.current_reference_ma = s_config.current_limit_ma;
+            if (s_status.current_reference_ma > s_config.current_max_ma) {
+                s_status.current_reference_ma = s_config.current_max_ma;
             }
             s_last_voltage_loop_us = now_us;
             s_status.last_voltage_sequence = voltage_sample->sequence;
@@ -205,8 +245,8 @@ DCDC_ControllerResult_t DCDC_ControllerProcess(
         {
             const int32_t current_error = s_status.current_reference_ma -
                                            current_sample->current_ma;
-            s_status.duty_command_permille = (uint16_t)PI_Update(
-                &s_current_pi, current_error, DCDC_CURRENT_LOOP_PERIOD_US);
+            s_status.duty_command_permille = (uint16_t)PI_UpdateNs(
+                &s_current_pi, current_error, DCDC_CONTROL_LOOP_PERIOD_NS);
         }
         break;
 
@@ -247,4 +287,76 @@ bool DCDC_ControllerGetStatus(DCDC_ControllerStatus_t *status)
 uint16_t DCDC_ControllerGetDutyCommandPermille(void)
 {
     return s_status.duty_command_permille;
+}
+
+/** @brief Execute the lean 80 kHz PA7 current control path.
+ *
+ * This function intentionally uses the precomputed raw-to-mA scale and
+ * precomputed PI coefficients.  It must not perform ADC configuration,
+ * UART logging, HAL tick reads, or engineering-unit division.
+ */
+DCDC_ControllerResult_t DCDC_ControllerFastCurrentTick(uint16_t current_raw,
+                                                        uint16_t voltage_raw,
+                                                        uint32_t now_us)
+{
+    (void)now_us;
+    if (s_overvoltage_limit_raw != 0U &&
+        voltage_raw > s_overvoltage_limit_raw) {
+        s_status.voltage_protection_trip = true;
+        s_status.duty_command_permille = DCDC_DUTY_MIN_PERMILLE;
+        return DCDC_CONTROLLER_PROTECTION;
+    }
+    if (s_status.mode == DCDC_CONTROL_MODE_OPEN_LOOP) {
+        s_status.duty_command_permille = s_config.open_loop_duty_permille;
+        return DCDC_CONTROLLER_OK;
+    }
+
+    const int32_t current_ma = dcdc_current_raw_to_ma_fast(current_raw);
+    if (s_config.overcurrent_limit_ma > 0 &&
+        current_ma > s_config.overcurrent_limit_ma) {
+        s_status.current_protection_trip = true;
+        s_status.duty_command_permille = DCDC_DUTY_MIN_PERMILLE;
+        return DCDC_CONTROLLER_PROTECTION;
+    }
+
+    const int32_t current_error = s_status.current_reference_ma - current_ma;
+    s_status.duty_command_permille = (uint16_t)PI_UpdateFast(
+        &s_current_pi, current_error);
+    if (s_status.duty_command_permille > s_config.duty_max_permille) {
+        s_status.duty_command_permille = s_config.duty_max_permille;
+    }
+    return DCDC_CONTROLLER_OK;
+}
+
+/** @brief Execute the 10 kHz outer CV loop and update Iref.
+ *
+ * The conversion is deliberately kept out of the 80 kHz ISR.  The caller
+ * invokes this function once every eight synchronized ADC samples.
+ */
+DCDC_ControllerResult_t DCDC_ControllerSlowVoltageTick(uint16_t voltage_raw,
+                                                        uint32_t now_us)
+{
+    if (s_status.mode != DCDC_CONTROL_MODE_CC_CV) {
+        return DCDC_CONTROLLER_OK;
+    }
+    if (s_overvoltage_limit_raw != 0U &&
+        voltage_raw > s_overvoltage_limit_raw) {
+        s_status.voltage_protection_trip = true;
+        s_status.duty_command_permille = DCDC_DUTY_MIN_PERMILLE;
+        return DCDC_CONTROLLER_PROTECTION;
+    }
+
+    const int32_t voltage_mv = (int32_t)(((uint32_t)voltage_raw * s_voltage_mv_per_raw_q16) >> 16);
+    const int32_t voltage_error = s_config.voltage_setpoint_mv - voltage_mv;
+    int32_t current_reference_ma = PI_Update(
+        &s_voltage_pi, voltage_error, DCDC_VOLTAGE_LOOP_PERIOD_US);
+    if (current_reference_ma < 0) {
+        current_reference_ma = 0;
+    }
+    if (current_reference_ma > s_config.current_max_ma) {
+        current_reference_ma = s_config.current_max_ma;
+    }
+    s_status.current_reference_ma = current_reference_ma;
+    s_last_voltage_loop_us = now_us;
+    return DCDC_CONTROLLER_OK;
 }

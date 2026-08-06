@@ -5,7 +5,7 @@
 const DCDC_RuntimeConfig_t g_dcdc_default_config = {
     .voltage_setpoint_mv = 0,
     .current_setpoint_ma = 0,
-    .current_limit_ma = 0,
+    .current_max_ma = 0,
     .current_kp = DCDC_DEFAULT_CURRENT_KP,
     .current_ki = DCDC_DEFAULT_CURRENT_KI,
     .voltage_kp = DCDC_DEFAULT_VOLTAGE_KP,
@@ -29,8 +29,8 @@ uint8_t DCDC_ConfigValidate(const DCDC_RuntimeConfig_t *config)
         config->open_loop_duty_permille > config->duty_max_permille ||
         config->voltage_setpoint_mv < 0 ||
         config->current_setpoint_ma < 0 ||
-        config->current_limit_ma < 0 ||
-        config->current_setpoint_ma > config->current_limit_ma ||
+        config->current_max_ma < 0 ||
+        config->current_setpoint_ma > config->current_max_ma ||
         config->overvoltage_limit_mv < 0 ||
         config->undervoltage_limit_mv < 0 ||
         config->overcurrent_limit_ma < 0 ||
@@ -72,28 +72,40 @@ uint32_t DCDC_ConvertPa6ToVoutMv(uint16_t raw, uint32_t vdda_uv)
     }
     const uint64_t pin_uv = ((uint64_t)vdda_uv * raw) /
                             DCDC_ADC_RESOLUTION_COUNTS;
-    const uint64_t divider_sum = DCDC_VOLTAGE_DIVIDER_TOP_OHM +
-                                 DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM;
-    const uint64_t vout_uv = (pin_uv * divider_sum) /
-                             DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM;
+    const uint64_t vout_uv = (pin_uv * DCDC_PA6_VOLTAGE_GAIN_NUM) /
+                             DCDC_PA6_VOLTAGE_GAIN_DEN;
     return (uint32_t)(vout_uv / 1000U);
 }
 
-/** @brief Convert calibrated PA7 ADC counts to current in milliamperes. */
+/** @brief Convert PA7 ADC counts to current in milliamperes. */
 int32_t DCDC_ConvertPa7ToCurrentMa(uint16_t raw,
+                                   uint32_t vdda_uv,
                                    const DCDC_AdcCalibration_t *calibration)
 {
     /* PLECS signal: DCDC inductor/output current feedback.
-     * Offset and gain are board calibration, not PI parameters. */
-    if (calibration == NULL || !calibration->valid ||
-        calibration->current_gain_den == 0) {
+     * Common ADC chain: VREFINT -> VDDA -> PA7 voltage -> current.
+     * PA7 hardware path: 10 mOhm shunt and gain 31.36.
+     * current_gain_num/den is only an optional correction multiplier. */
+    if (vdda_uv == 0U || calibration == NULL || !calibration->valid ||
+        calibration->current_gain_den <= 0) {
         return 0;
     }
     const int32_t corrected_raw = (int32_t)raw -
                                   calibration->current_offset_raw;
-    return (int32_t)(((int64_t)corrected_raw *
-                      calibration->current_gain_num) /
-                     calibration->current_gain_den);
+    if (corrected_raw <= 0) {
+        return 0;
+    }
+
+    const uint64_t pa7_uv = ((uint64_t)vdda_uv *
+                             (uint32_t)corrected_raw) /
+                            DCDC_ADC_RESOLUTION_COUNTS;
+    const uint64_t current_ma = (pa7_uv * 1000ULL *
+                                  DCDC_PA7_AMPLIFIER_GAIN_DEN *
+                                  (uint32_t)calibration->current_gain_num) /
+                                 (DCDC_PA7_SHUNT_RESISTOR_UOHM *
+                                  DCDC_PA7_AMPLIFIER_GAIN_NUM *
+                                  (uint32_t)calibration->current_gain_den);
+    return (int32_t)current_ma;
 }
 
 /** @brief Convert the selected BLC cell ADC result to millivolts. */

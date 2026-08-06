@@ -15,16 +15,13 @@ typedef struct
 
 /* DCDC voltage monitor — hardware-triggered ADC1 via TIM3 TRGO.
  *
- * Spec: V DCDC rate = 100μs (Excel DCDC sheet)
+ * DCDC feedback sampling is synchronized at 80 kHz (12.5 μs period).
  *
  * Architecture:
- *   TIM3 Update event → ADC1 external trigger (TIM3_TRGO)
- *   ADC1 IN6 (PA6) sampled every 100μs (72MHz / 72 / 100)
- *   DMA1 Channel1 in CIRCULAR mode → 10-sample buffer
- *   DMA transfer-complete ISR → average → g_bms.adc_dcdc_voltage
- *
- * Oversampling: 10 readings @ 100μs = 1ms effective rate.
- * DMA TC fires every 1ms — g_bms is updated continuously.
+ *   TIM3 Update event → ADC1/ADC2 regular-simultaneous trigger
+ *   ADC1 IN6 (PA6) + ADC2 IN7 (PA7) sampled together at 80 kHz
+ *   DMA1 Channel1 in CIRCULAR mode → packed ADC1/ADC2 sample
+ *   DMA transfer-complete ISR → publish synchronized U/I pair
  *
  * The cell voltage scan (adc_scan_8cells) temporarily stops the DMA,
  * performs blocking single-channel reads, then resumes.
@@ -39,5 +36,6 @@ void dcdc_voltage_stop(void);
 /* Resume monitoring after stop. */
 void dcdc_voltage_start(void);
 bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample);
+uint16_t dcdc_voltage_get_raw_fast(void);
 
 #endif // DCDC_VOLTAGE_H

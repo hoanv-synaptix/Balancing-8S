@@ -14,6 +14,7 @@ pwm_status_t phase_pwm_configure(uint32_t frequency_hz,
 pwm_status_t phase_pwm_set_duty(uint8_t duty_percent);
 
 pwm_status_t phase_pwm_set_duty_permille(uint16_t duty_permille);
+pwm_status_t phase_pwm_set_duty_permille_fast(uint16_t duty_permille);
 
 pwm_status_t phase_pwm_start(void);
 
