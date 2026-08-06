@@ -1,0 +1,7 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_voltage.c:23:13:dcdc_voltage_configure_adc	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_voltage.c:71:6:HAL_ADC_ConvCpltCallback	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_voltage.c:103:6:dcdc_voltage_init	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_voltage.c:159:6:dcdc_voltage_start	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_voltage.c:187:6:dcdc_voltage_stop	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_voltage.c:202:6:dcdc_voltage_get_sample	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_voltage.c:218:10:dcdc_voltage_get_raw_fast	0	static

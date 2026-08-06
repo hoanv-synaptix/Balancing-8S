@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>BMS Bamboo Premium UI - Static</title>
+    <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js"></script>
+    <style>
+        :root {
+            --bg-root: #000000;         
+            --bg-surface: #11141A;      
+            --bg-surface-alt: #171A21;  
+            --border-color: rgba(255, 255, 255, 0.08); 
+            
+            --text-primary: #FFFFFF;    
+            --text-secondary: #718096;
+            --text-muted: #4A5568;
+            
+            --brand: #10B981;           
+            --cyan: #00E5FF;            
+            --orange: #FF9F1C;          
+            --purple: #B084CC;          
+            --danger: #FF3366;          
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            background-color: #222; 
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            font-family: 'Inter', sans-serif;
+            user-select: none;
+            -webkit-user-select: none;
+            flex-direction: column;
+            gap: 20px;
+        }
+
+        /* Fixed height 272px for DWIN UI */
+        #dwin-screen {
+            width: 480px;
+            height: 272px; /* Changed to 272px */
+            background-color: var(--bg-root);
+            display: flex;
+            flex-direction: column;
+            color: var(--text-primary);
+            overflow: hidden;
+            position: relative;
+        }
+
+        #top-header {
+            height: 36px;
+            display: flex;
+            justify-content: flex-start;
+            align-items: center;
+            padding: 0 12px;
+            border-bottom: 1px solid var(--border-color);
+            background: linear-gradient(180deg, #1A1F2B 0%, #0B0F19 100%);
+        }
+
+        .header-left-group { display: flex; align-items: center; gap: 6px; }
+        .header-brand { font-size: 16px; font-weight: 800; color: var(--text-primary); letter-spacing: 0.5px; margin-top: 1px; }
+        .header-brand span { font-weight: 400; color: var(--text-primary); }
+        .header-divider { width: 1px; height: 18px; background-color: rgba(255,255,255,0.15); margin: 0 12px; }
+        .header-device { font-size: 14px; font-weight: 700; color: #9BD223; letter-spacing: 0.5px; text-transform: uppercase; }
+
+        #main-content {
+            flex: 1;
+            position: relative;
+            padding: 8px;
+            background-color: var(--bg-root);
+        }
+
+        .view-layer { display: none; width: 100%; height: 100%; flex-direction: column; }
+        .view-layer.active { display: flex; }
+
+        .grid-8 { display: grid; grid-template-columns: repeat(4, 1fr); grid-template-rows: repeat(2, 1fr); gap: 6px; height: 100%; }
+        .grid-4 { display: grid; grid-template-columns: repeat(2, 1fr); grid-template-rows: repeat(2, 1fr); gap: 8px; height: 100%; }
+
+        .data-cell {
+            background-color: var(--bg-surface);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 6px 8px;
+            display: flex;
+            flex-direction: column;
+            box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+        }
+        .cell-top { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: auto; }
+        .cell-label { font-size: 10px; font-weight: 700; color: var(--text-secondary); text-transform: uppercase; letter-spacing: 0.5px; }
+        .cell-unit { font-size: 10px; color: var(--text-muted); font-weight: 700; }
+        .cell-value { font-family: 'JetBrains Mono', monospace; font-size: 24px; font-weight: 700; text-align: center; display: flex; justify-content: center; align-items: center; flex: 1; padding-bottom: 2px; }
+        .overview-value { font-size: 32px; }
+
+        .settings-list { display: flex; flex-direction: column; gap: 6px; height: 100%; }
+        .set-row { background-color: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 6px; padding: 0 12px; display: flex; justify-content: space-between; align-items: center; flex: 1; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03); }
+        .set-text h4 { font-size: 14px; color: var(--text-primary); font-weight: 600; letter-spacing: 0.2px;}
+        .set-text p { font-size: 11px; color: var(--text-secondary); margin-top: 2px; }
+        .stepper-control { display: flex; align-items: center; background-color: var(--bg-root); border: 1px solid rgba(255,255,255,0.1); border-radius: 6px; overflow: hidden; }
+        .step-btn { background-color: #1A1F2B; color: var(--text-primary); border: none; width: 44px; height: 36px; font-size: 20px; display: flex; justify-content: center; align-items: center; cursor: pointer; transition: background-color 0.2s; }
+        .step-btn.pressed { background-color: var(--brand); color: #FFF; box-shadow: inset 0 2px 5px rgba(0,0,0,0.3); }
+        .step-val { font-family: 'JetBrains Mono', monospace; font-size: 16px; font-weight: 700; padding: 0 10px; min-width: 80px; text-align: center; }
+
+        #bottom-nav { height: 44px; background-color: var(--bg-surface); border-top: 1px solid rgba(255,255,255,0.05); display: flex; }
+        .tab-btn { flex: 1; display: flex; justify-content: center; align-items: center; font-size: 11px; font-weight: 700; color: var(--text-secondary); cursor: pointer; border-top: 2px solid transparent; position: relative; letter-spacing: 0.5px; }
+        .tab-btn::after { content: ''; position: absolute; right: 0; top: 30%; height: 40%; width: 1px; background-color: rgba(255,255,255,0.05); }
+        .tab-btn:last-child::after { display: none; }
+        .tab-btn.active { color: var(--text-primary); background-color: rgba(255,255,255,0.02); border-top-color: var(--brand); }
+        
+        #export-btn {
+            padding: 10px 20px;
+            background-color: var(--brand);
+            color: white;
+            border: none;
+            border-radius: 6px;
+            font-size: 16px;
+            font-weight: 600;
+            cursor: pointer;
+        }
+        #export-btn:hover {
+            background-color: #0d9668;
+        }
+    </style>
+</head>
+<body>
+    <button id="export-btn" onclick="exportScreens()">LƯU TẤT CẢ MÀN HÌNH (480x272)</button>
+
+    <div id="dwin-screen">
+        <div id="top-header">
+            <div class="header-left-group">
+                <svg width="24" height="24" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+                    <defs><linearGradient id="bg-grad" x1="0%" y1="0%" x2="0%" y2="100%"><stop offset="0%" stop-color="#7BD945" /><stop offset="100%" stop-color="#34A838" /></linearGradient></defs>
+                    <rect width="100" height="100" rx="20" fill="url(#bg-grad)" /><rect x="36" y="12" width="28" height="8" rx="2" fill="white" /><rect x="22" y="20" width="56" height="66" rx="6" fill="white" /><rect x="32" y="28" width="36" height="4" rx="1" fill="#EBEBEB" /><path d="M38 54 L48 64 L66 42" stroke="#34A838" stroke-width="9" fill="none" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <div class="header-brand">BMS<span>Bamboo</span></div>
+            </div>
+            <div class="header-divider"></div>
+            <div class="header-device">BATTERY BALANCER</div>
+        </div>
+
+        <div id="main-content">
+            <div id="view-overview" class="view-layer active">
+                <div class="grid-4">
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">Chênh Lệch ΔV</span><span class="cell-unit">V</span></div><div class="cell-value overview-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">Dòng Cân Bằng</span><span class="cell-unit">A</span></div><div class="cell-value overview-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">Điện Áp MAX</span><span class="cell-unit">V</span></div><div class="cell-value overview-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">Nhiệt Độ MAX</span><span class="cell-unit">°C</span></div><div class="cell-value overview-value"></div></div>
+                </div>
+            </div>
+
+            <div id="view-voltage" class="view-layer">
+                <div class="grid-8">
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 1</span><span class="cell-unit">V</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 2</span><span class="cell-unit">V</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 3</span><span class="cell-unit">V</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 4</span><span class="cell-unit">V</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 5</span><span class="cell-unit">V</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 6</span><span class="cell-unit">V</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 7</span><span class="cell-unit">V</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 8</span><span class="cell-unit">V</span></div><div class="cell-value"></div></div>
+                </div>
+            </div>
+
+            <div id="view-temperature" class="view-layer">
+                <div class="grid-8">
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 1</span><span class="cell-unit">°C</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 2</span><span class="cell-unit">°C</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 3</span><span class="cell-unit">°C</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 4</span><span class="cell-unit">°C</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 5</span><span class="cell-unit">°C</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 6</span><span class="cell-unit">°C</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 7</span><span class="cell-unit">°C</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 8</span><span class="cell-unit">°C</span></div><div class="cell-value"></div></div>
+                </div>
+            </div>
+
+            <div id="view-resistance" class="view-layer">
+                <div class="grid-8">
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 1</span><span class="cell-unit">mΩ</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 2</span><span class="cell-unit">mΩ</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 3</span><span class="cell-unit">mΩ</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 4</span><span class="cell-unit">mΩ</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 5</span><span class="cell-unit">mΩ</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 6</span><span class="cell-unit">mΩ</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 7</span><span class="cell-unit">mΩ</span></div><div class="cell-value"></div></div>
+                    <div class="data-cell"><div class="cell-top"><span class="cell-label">BÌNH 8</span><span class="cell-unit">mΩ</span></div><div class="cell-value"></div></div>
+                </div>
+            </div>
+
+            <div id="view-settings" class="view-layer">
+                <div class="settings-list">
+                    <div class="set-row"><div class="set-text"><h4>Chênh Lệch Điện Áp</h4><p>Phạm vi: 0.05 - 2.0V</p></div><div class="stepper-control"><div class="step-btn">-</div><div class="step-val"></div><div class="step-btn">+</div></div></div>
+                    <div class="set-row"><div class="set-text"><h4>Dòng Cân Bằng</h4><p>Phạm vi: 0.1 - 2.0A</p></div><div class="stepper-control"><div class="step-btn">-</div><div class="step-val"></div><div class="step-btn">+</div></div></div>
+                    <div class="set-row"><div class="set-text"><h4>Bảo Vệ Quá Nhiệt</h4><p>Phạm vi: 35 - 99°C</p></div><div class="stepper-control"><div class="step-btn">-</div><div class="step-val"></div><div class="step-btn">+</div></div></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="bottom-nav">
+            <div class="tab-btn active" onclick="switchView('overview', this)">TỔNG QUAN</div>
+            <div class="tab-btn" onclick="switchView('voltage', this)">ĐIỆN ÁP</div>
+            <div class="tab-btn" onclick="switchView('temperature', this)">NHIỆT ĐỘ</div>
+            <div class="tab-btn" onclick="switchView('resistance', this)">NỘI TRỞ</div>
+            <div class="tab-btn" onclick="switchView('settings', this)">CÀI ĐẶT</div>
+        </div>
+    </div>
+
+    <script>
+        function switchView(viewId, element) {
+            const tabs = document.querySelectorAll('.tab-btn');
+            tabs.forEach(tab => tab.classList.remove('active'));
+            if(element) element.classList.add('active');
+
+            const views = document.querySelectorAll('.view-layer');
+            views.forEach(view => view.classList.remove('active'));
+            const target = document.getElementById('view-' + viewId);
+            if(target) target.classList.add('active');
+        }
+
+        async function exportScreens() {
+            const btn = document.getElementById('export-btn');
+            btn.innerText = "Đang xử lý...";
+            btn.disabled = true;
+
+            const views = [
+                { id: 'overview', name: '01_overview' },
+                { id: 'voltage', name: '02_voltage' },
+                { id: 'temperature', name: '03_temperature' },
+                { id: 'resistance', name: '04_resistance' },
+                { id: 'settings', name: '05_settings' }
+            ];
+
+            const tabs = document.querySelectorAll('.tab-btn');
+
+            for(let i = 0; i < views.length; i++) {
+                const view = views[i];
+                switchView(view.id, tabs[i]);
+                
+                // Đợi render
+                await new Promise(r => setTimeout(r, 200));
+
+                const dwinScreen = document.getElementById('dwin-screen');
+                const canvas = await html2canvas(dwinScreen, {
+                    width: 480,
+                    height: 272,
+                    scale: 1, // Fix độ phân giải 1x
+                    backgroundColor: '#000000',
+                    useCORS: true
+                });
+
+                // Tải xuống
+                const link = document.createElement('a');
+                link.download = view.name + '.png';
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+
+                // Đợi tí trước khi chụp ảnh tiếp theo
+                await new Promise(r => setTimeout(r, 300));
+            }
+
+            // Lưu thêm màn hình Settings ở trạng thái TẤT CẢ nút được bấm (pressed)
+            const allBtns = document.querySelectorAll('.step-btn');
+            allBtns.forEach(b => b.classList.add('pressed'));
+            await new Promise(r => setTimeout(r, 200));
+            
+            const settingsCanvas = await html2canvas(document.getElementById('dwin-screen'), {
+                width: 480, height: 272, scale: 1, backgroundColor: '#000000', useCORS: true
+            });
+            const settingsLink = document.createElement('a');
+            settingsLink.download = '06_settings_pressed.png';
+            settingsLink.href = settingsCanvas.toDataURL('image/png');
+            settingsLink.click();
+            await new Promise(r => setTimeout(r, 300));
+            
+            allBtns.forEach(b => b.classList.remove('pressed'));
+
+            // Cắt riêng từng nút + và - (Normal & Pressed)
+            const minusBtn = document.querySelectorAll('.step-btn')[0]; // Nút -
+            const plusBtn = document.querySelectorAll('.step-btn')[1]; // Nút +
+
+            async function captureBtn(btnElement, fileName) {
+                const canvas = await html2canvas(btnElement, { backgroundColor: null, scale: 1 });
+                const link = document.createElement('a');
+                link.download = fileName;
+                link.href = canvas.toDataURL('image/png');
+                link.click();
+                await new Promise(r => setTimeout(r, 200));
+            }
+
+            await captureBtn(minusBtn, 'btn_minus_normal.png');
+            await captureBtn(plusBtn, 'btn_plus_normal.png');
+
+            minusBtn.classList.add('pressed');
+            plusBtn.classList.add('pressed');
+            await new Promise(r => setTimeout(r, 100));
+
+            await captureBtn(minusBtn, 'btn_minus_pressed.png');
+            await captureBtn(plusBtn, 'btn_plus_pressed.png');
+
+            minusBtn.classList.remove('pressed');
+            plusBtn.classList.remove('pressed');
+
+            btn.innerText = "LƯU TẤT CẢ MÀN HÌNH (480x272)";
+            btn.disabled = false;
+            alert("Đã lưu xong 5 màn hình chính, 1 màn hình Settings (Pressed) và 4 icon nút bấm!");
+        }
+    </script>
+</body>
+</html>

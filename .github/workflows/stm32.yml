@@ -1,0 +1,48 @@
+name: STM32 Build CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    paths:
+      - 'PWM_stm32f103cbt6/**'
+      - '.github/workflows/stm32.yml'
+  pull_request:
+    branches: [ "main", "master" ]
+    paths:
+      - 'PWM_stm32f103cbt6/**'
+      - '.github/workflows/stm32.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v3
+      with:
+        submodules: recursive
+
+    - name: Install ARM GCC Toolchain
+      uses: fiam/arm-none-eabi-gcc@v1
+      with:
+        release: '10-2020-q4'
+
+    - name: Install CMake and Ninja
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y cmake ninja-build
+
+    - name: Configure CMake
+      run: cmake -B PWM_stm32f103cbt6/build -S PWM_stm32f103cbt6 -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+    - name: Build STM32 Project
+      run: cmake --build PWM_stm32f103cbt6/build
+
+    - name: Upload Artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: stm32-firmware
+        path: |
+          PWM_stm32f103cbt6/build/*.bin
+          PWM_stm32f103cbt6/build/*.hex
+          PWM_stm32f103cbt6/build/*.elf

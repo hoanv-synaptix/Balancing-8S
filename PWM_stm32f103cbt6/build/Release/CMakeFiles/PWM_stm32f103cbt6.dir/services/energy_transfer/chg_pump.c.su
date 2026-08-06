@@ -1,0 +1,4 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/chg_pump.c:19:14:chg_pump_init	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/chg_pump.c:31:14:chg_pump_configure	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/chg_pump.c:54:14:chg_pump_start	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/chg_pump.c:63:14:chg_pump_stop	8	static

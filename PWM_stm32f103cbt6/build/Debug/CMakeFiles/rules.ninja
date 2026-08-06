@@ -68,6 +68,15 @@ rule RERUN_CMAKE
 
 
 #############################################
+# Rule for re-checking globbed directories.
+
+rule VERIFY_GLOBS
+  command = C:\ST\STM32CubeCLT_1.16.0\CMake\bin\cmake.exe -P D:\Projects\PWM\PWM_stm32f103cbt6\build\Debug\CMakeFiles\VerifyGlobs.cmake
+  description = Re-checking globbed directories...
+  generator = 1
+
+
+#############################################
 # Rule for cleaning additional files.
 
 rule CLEAN_ADDITIONAL

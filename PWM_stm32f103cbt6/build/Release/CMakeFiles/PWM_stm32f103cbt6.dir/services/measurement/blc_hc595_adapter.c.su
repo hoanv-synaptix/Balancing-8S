@@ -1,0 +1,5 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_hc595_adapter.c:3:10:BLC_HC595_MapLogicalToPhysical	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_hc595_adapter.c:53:19:BLC_HC595_Init	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_hc595_adapter.c:64:19:BLC_HC595_WriteLogical16	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_hc595_adapter.c:82:19:BLC_HC595_StartWriteLogical16Async	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_hc595_adapter.c:100:6:BLC_HC595_ForceSafe	8	static

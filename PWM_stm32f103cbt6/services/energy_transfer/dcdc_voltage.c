@@ -7,6 +7,7 @@
 #include "dcdc_current.h"
 #include "dcdc_power.h"
 #include "phase_pwm.h"
+#include "logger.h"
 
 extern ADC_HandleTypeDef hadc1;
 extern DMA_HandleTypeDef hdma_adc1;
@@ -18,6 +19,16 @@ static volatile bool s_running;
 static volatile uint32_t s_sequence;
 static volatile uint32_t s_timestamp_us;
 static uint64_t s_timestamp_ns;
+
+volatile bool g_dcdc_dma_error = false;
+volatile bool g_dcdc_adc_error = false;
+volatile uint32_t g_dcdc_adc_callback_count = 0U;
+volatile uint32_t g_dcdc_adc_half_transfer_count = 0U;
+volatile uint32_t g_dcdc_dma_error_count = 0U;
+volatile uint32_t g_dcdc_adc_error_count = 0U;
+volatile uint32_t g_dcdc_last_dma_isr = 0U;
+volatile uint32_t g_dcdc_last_adc_error = 0U;
+volatile uint32_t g_dcdc_last_callback_ms = 0U;
 
 /** @brief Configure ADC1/TIM3 for the PA6 voltage feedback path. */
 static void dcdc_voltage_configure_adc(void)
@@ -31,14 +42,14 @@ static void dcdc_voltage_configure_adc(void)
     ADC1->SQR1 = 0U;
     ADC1->SQR3 = DCDC_VOLTAGE_ADC_CHANNEL;
     ADC1->SMPR2 &= ~(7U << (DCDC_VOLTAGE_ADC_CHANNEL * 3U));
-    ADC1->SMPR2 |= (2U << (DCDC_VOLTAGE_ADC_CHANNEL * 3U));
+    ADC1->SMPR2 |= (6U << (DCDC_VOLTAGE_ADC_CHANNEL * 3U));
 
     /* ADC2 is the slave in regular simultaneous mode. */
     ADC2->CR1 &= ~ADC_CR1_SCAN;
     ADC2->SQR1 = 0U;
     ADC2->SQR3 = DCDC_CURRENT_ADC_CHANNEL;
     ADC2->SMPR2 &= ~(7U << (DCDC_CURRENT_ADC_CHANNEL * 3U));
-    ADC2->SMPR2 |= (2U << (DCDC_CURRENT_ADC_CHANNEL * 3U));
+    ADC2->SMPR2 |= (6U << (DCDC_CURRENT_ADC_CHANNEL * 3U));
 
     /* Set Dual Mode directly without calling HAL_ADCEx_MultiModeConfigChannel
      * which fails if ADON is already set. */
@@ -63,9 +74,10 @@ static void dcdc_voltage_restore_adc_software(void)
  *
  * @param hadc ADC handle that completed its DMA conversion block.
  */
-static uint32_t s_adc_v_sum = 0U;
-static uint32_t s_adc_i_sum = 0U;
-static uint8_t s_oversample_count = 0U;
+static uint32_t s_v_filter_sum = 0U;
+static uint16_t s_v_filter_buf[16] = {0};
+static uint8_t s_v_filter_idx = 0U;
+static bool s_v_filter_init = false;
 
 void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 {
@@ -74,13 +86,53 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
     }
 
     const uint32_t packed_sample = s_voltage_buffer[0];
-    g_bms.adc_dcdc_voltage = (uint16_t)(packed_sample & 0x0FFFU);
+    const uint16_t raw_v = (uint16_t)(packed_sample & 0x0FFFU);
     const uint16_t current_raw = (uint16_t)((packed_sample >> 16) & 0x0FFFU);
+
+    g_dcdc_adc_callback_count++;
+    g_dcdc_last_callback_ms = HAL_GetTick();
+
+    if (!s_v_filter_init) {
+        for (uint8_t i = 0U; i < 16U; i++) {
+            s_v_filter_buf[i] = raw_v;
+        }
+        s_v_filter_sum = (uint32_t)raw_v * 16U;
+        s_v_filter_init = true;
+    } else {
+        s_v_filter_sum -= s_v_filter_buf[s_v_filter_idx];
+        s_v_filter_buf[s_v_filter_idx] = raw_v;
+        s_v_filter_sum += raw_v;
+        s_v_filter_idx = (s_v_filter_idx + 1U) & 15U;
+    }
+
+    g_bms.adc_dcdc_voltage = (uint16_t)((s_v_filter_sum + 8U) >> 4);
 
     s_sequence++;
     s_timestamp_us = (uint32_t)(HAL_GetTick() * 1000UL);
     dcdc_current_publish_raw(current_raw, s_timestamp_us);
     DCDC_PowerControlTick(s_timestamp_us);
+}
+
+void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
+{
+    if (hadc != &hadc1) {
+        return;
+    }
+    g_dcdc_adc_error_count++;
+    g_dcdc_last_adc_error = hadc->ErrorCode;
+    g_dcdc_adc_error = true;
+}
+
+void dcdc_voltage_record_dma_irq(uint32_t dma_isr)
+{
+    g_dcdc_last_dma_isr = dma_isr;
+    if ((dma_isr & DMA_ISR_HTIF1) != 0U) {
+        g_dcdc_adc_half_transfer_count++;
+    }
+    if ((dma_isr & DMA_ISR_TEIF1) != 0U) {
+        g_dcdc_dma_error_count++;
+        g_dcdc_dma_error = true;
+    }
 }
 
 /** @brief Configure PA6 acquisition without starting the DCDC plant. */
@@ -132,9 +184,18 @@ void dcdc_voltage_init(void)
     s_sequence = 0U;
     s_timestamp_ns = 0U;
     s_timestamp_us = 0U;
-    s_adc_v_sum = 0U;
-    s_adc_i_sum = 0U;
-    s_oversample_count = 0U;
+    s_v_filter_sum = 0U;
+    s_v_filter_idx = 0U;
+    s_v_filter_init = false;
+    g_dcdc_dma_error = false;
+    g_dcdc_adc_error = false;
+    g_dcdc_adc_callback_count = 0U;
+    g_dcdc_adc_half_transfer_count = 0U;
+    g_dcdc_dma_error_count = 0U;
+    g_dcdc_adc_error_count = 0U;
+    g_dcdc_last_dma_isr = 0U;
+    g_dcdc_last_adc_error = 0U;
+    g_dcdc_last_callback_ms = 0U;
     s_running = false;
     s_configured = true;
 }
@@ -202,4 +263,20 @@ bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample)
 uint16_t dcdc_voltage_get_raw_fast(void)
 {
     return g_bms.adc_dcdc_voltage;
+}
+
+bool dcdc_voltage_get_diagnostics(DCDC_AdcDiagnostics_t *diagnostics)
+{
+    if (diagnostics == NULL) {
+        return false;
+    }
+    diagnostics->callback_count = g_dcdc_adc_callback_count;
+    diagnostics->half_transfer_count = g_dcdc_adc_half_transfer_count;
+    diagnostics->dma_error_count = g_dcdc_dma_error_count;
+    diagnostics->adc_error_count = g_dcdc_adc_error_count;
+    diagnostics->last_callback_ms = g_dcdc_last_callback_ms;
+    diagnostics->last_dma_isr = g_dcdc_last_dma_isr;
+    diagnostics->last_adc_error = g_dcdc_last_adc_error;
+    diagnostics->sequence = s_sequence;
+    return true;
 }

@@ -58,7 +58,7 @@ phase_pwm_status_t phase_pwm_calc(uint32_t timer_clock_hz,
     }
 
     const uint32_t requested_pulse_ticks =
-        ((uint32_t)duty_percent * period_ticks) / 100u;
+        ((uint32_t)duty_percent * period_ticks + 50u) / 100u;
     const uint32_t max_pulse_ticks = (period_ticks - deadtime_ticks) / 2u;
     uint32_t pulse_ticks = requested_pulse_ticks;
     bool duty_clamped = false;
@@ -71,11 +71,11 @@ phase_pwm_status_t phase_pwm_calc(uint32_t timer_clock_hz,
     result->prescaler = 0u;
     result->arr = period_ticks - 1u;
     result->ccr_ch1 = pulse_ticks;
-    result->ccr_ch4 = period_ticks - pulse_ticks;
+    result->ccr_ch4 = (period_ticks - 1u) - pulse_ticks;
     result->deadtime_ticks = deadtime_ticks;
     result->pulse_ticks = pulse_ticks;
-    result->gap_ticks = period_ticks - (2u * pulse_ticks);
-    result->actual_duty_x100 = (pulse_ticks * 10000u) / period_ticks;
+    result->gap_ticks = (period_ticks - 1u) - (2u * pulse_ticks);
+    result->actual_duty_x100 = (pulse_ticks * 10000u) / (period_ticks - 1u);
     result->duty_clamped = duty_clamped;
     result->outputs_enabled = (pulse_ticks > 0u);
 

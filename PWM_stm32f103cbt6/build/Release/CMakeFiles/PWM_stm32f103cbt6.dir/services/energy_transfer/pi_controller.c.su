@@ -1,0 +1,8 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:41:16:pi_update_ns.part.0	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:20:6:PI_Init	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:31:6:PI_Reset	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:84:9:PI_Update	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:89:9:PI_UpdateNs	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:94:6:PI_PrepareFast	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:105:9:PI_UpdateFast	28	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:142:6:PI_SetGains	16	static

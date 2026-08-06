@@ -10,18 +10,18 @@ if(NOT EXISTS "C:/esp/v5.5.4/esp-idf/components/bootloader/subproject")
   file(MAKE_DIRECTORY "C:/esp/v5.5.4/esp-idf/components/bootloader/subproject")
 endif()
 file(MAKE_DIRECTORY
-  "D:/Projects/PWM/ESP32_Gateway/build/bootloader"
-  "D:/Projects/PWM/ESP32_Gateway/build/bootloader-prefix"
-  "D:/Projects/PWM/ESP32_Gateway/build/bootloader-prefix/tmp"
-  "D:/Projects/PWM/ESP32_Gateway/build/bootloader-prefix/src/bootloader-stamp"
-  "D:/Projects/PWM/ESP32_Gateway/build/bootloader-prefix/src"
-  "D:/Projects/PWM/ESP32_Gateway/build/bootloader-prefix/src/bootloader-stamp"
+  "D:/Projects/PWM/esp32_gateway/build/bootloader"
+  "D:/Projects/PWM/esp32_gateway/build/bootloader-prefix"
+  "D:/Projects/PWM/esp32_gateway/build/bootloader-prefix/tmp"
+  "D:/Projects/PWM/esp32_gateway/build/bootloader-prefix/src/bootloader-stamp"
+  "D:/Projects/PWM/esp32_gateway/build/bootloader-prefix/src"
+  "D:/Projects/PWM/esp32_gateway/build/bootloader-prefix/src/bootloader-stamp"
 )
 
 set(configSubDirs )
 foreach(subDir IN LISTS configSubDirs)
-    file(MAKE_DIRECTORY "D:/Projects/PWM/ESP32_Gateway/build/bootloader-prefix/src/bootloader-stamp/${subDir}")
+    file(MAKE_DIRECTORY "D:/Projects/PWM/esp32_gateway/build/bootloader-prefix/src/bootloader-stamp/${subDir}")
 endforeach()
 if(cfgdir)
-  file(MAKE_DIRECTORY "D:/Projects/PWM/ESP32_Gateway/build/bootloader-prefix/src/bootloader-stamp${cfgdir}") # cfgdir has leading slash
+  file(MAKE_DIRECTORY "D:/Projects/PWM/esp32_gateway/build/bootloader-prefix/src/bootloader-stamp${cfgdir}") # cfgdir has leading slash
 endif()

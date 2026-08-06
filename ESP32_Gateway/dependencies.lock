@@ -1,0 +1,101 @@
+dependencies:
+  gateway_app:
+    dependencies:
+    - name: idf
+      version: 5.5.4
+    - name: gateway_storage
+      path: ../gateway_storage
+    - name: gateway_wifi
+      path: ../gateway_wifi
+    - name: gateway_web
+      path: ../gateway_web
+    - name: ota_cloud
+      path: ../ota_cloud
+    - name: stm32_ota
+      path: ../stm32_ota
+    source:
+      path: D:\Projects\PWM\esp32_gateway\components\gateway_app
+      type: local
+    version: '*'
+  gateway_storage:
+    dependencies:
+    - name: idf
+      version: 5.5.4
+    source:
+      path: D:\Projects\PWM\esp32_gateway\components\gateway_storage
+      type: local
+    version: '*'
+  gateway_web:
+    dependencies:
+    - name: idf
+      version: 5.5.4
+    - name: gateway_wifi
+      path: ../gateway_wifi
+    - name: gateway_storage
+      path: ../gateway_storage
+    - name: ota_cloud
+      path: ../ota_cloud
+    - name: stm32_ota
+      path: ../stm32_ota
+    - name: mongoose
+      path: ../mongoose
+    source:
+      path: D:\Projects\PWM\esp32_gateway\components\gateway_web
+      type: local
+    version: '*'
+  gateway_wifi:
+    dependencies:
+    - name: idf
+      version: 5.5.4
+    - name: gateway_storage
+      path: ../gateway_storage
+    - name: ota_cloud
+      path: ../ota_cloud
+    source:
+      path: D:\Projects\PWM\esp32_gateway\components\gateway_wifi
+      type: local
+    version: '*'
+  idf:
+    source:
+      type: idf
+    version: 5.5.4
+  mongoose:
+    dependencies:
+    - name: idf
+      version: 5.5.4
+    source:
+      path: D:\Projects\PWM\esp32_gateway\components\mongoose
+      type: local
+    version: '*'
+  ota_cloud:
+    dependencies:
+    - name: idf
+      version: 5.5.4
+    - name: mongoose
+      path: ../mongoose
+    - name: stm32_ota
+      path: ../stm32_ota
+    source:
+      path: D:\Projects\PWM\esp32_gateway\components\ota_cloud
+      type: local
+    version: '*'
+  stm32_ota:
+    dependencies:
+    - name: idf
+      version: 5.5.4
+    source:
+      path: D:\Projects\PWM\esp32_gateway\components\stm32_ota
+      type: local
+    version: '*'
+direct_dependencies:
+- gateway_app
+- gateway_storage
+- gateway_web
+- gateway_wifi
+- idf
+- mongoose
+- ota_cloud
+- stm32_ota
+manifest_hash: 2b754aa85b12aa4293817da758430aeeb4727e5aebd8134b35c77977769dc631
+target: esp32c3
+version: 2.0.0

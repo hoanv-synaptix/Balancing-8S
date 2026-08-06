@@ -23,8 +23,8 @@ end
 
 # Load bootloader symbols
 set confirm off
-    add-symbol-file D:/Projects/PWM/ESP32_Gateway/build/bootloader/bootloader.elf
+    add-symbol-file D:/Projects/PWM/esp32_gateway/build/bootloader/bootloader.elf
 set confirm on
 
 # Load application symbols
-file D:/Projects/PWM/ESP32_Gateway/build/ESP32_Gateway.elf
+file D:/Projects/PWM/esp32_gateway/build/ESP32_Gateway.elf

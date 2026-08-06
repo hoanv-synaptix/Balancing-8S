@@ -21,6 +21,7 @@
 #include "main.h"
 #include "stm32f1xx_it.h"
 #include "usart.h"
+#include "dcdc_voltage.h"
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
 /* USER CODE END Includes */
@@ -214,12 +215,16 @@ void SysTick_Handler(void)
   */
 void DMA1_Channel1_IRQHandler(void)
 {
-  if (DMA1->ISR & DMA_ISR_TCIF1) {
+  const uint32_t dma_isr = DMA1->ISR;
+  dcdc_voltage_record_dma_irq(dma_isr);
+  if ((dma_isr & DMA_ISR_TEIF1) != 0U) {
+    DMA1->IFCR = (DMA_IFCR_CTCIF1 | DMA_IFCR_CHTIF1 |
+                  DMA_IFCR_CTEIF1 | DMA_IFCR_CGIF1);
+  } else if ((dma_isr & DMA_ISR_TCIF1) != 0U) {
     DMA1->IFCR = (DMA_IFCR_CTCIF1 | DMA_IFCR_CHTIF1 | DMA_IFCR_CGIF1);
     HAL_ADC_ConvCpltCallback(&hadc1);
-  } else {
-    DMA1->IFCR = (DMA_IFCR_CGIF1 | DMA_IFCR_CTEIF1);
-    DMA1_Channel1->CCR |= DMA_CCR_EN;
+  } else if ((dma_isr & DMA_ISR_HTIF1) != 0U) {
+    DMA1->IFCR = (DMA_IFCR_CHTIF1 | DMA_IFCR_CGIF1);
   }
 }
 

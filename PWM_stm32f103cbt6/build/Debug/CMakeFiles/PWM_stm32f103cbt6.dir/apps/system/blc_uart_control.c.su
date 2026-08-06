@@ -1,0 +1,14 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:24:13:is_space	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:29:13:uppercase_command	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:40:14:next_token	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:61:13:parse_uint32	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:77:13:process_single_byte	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:97:13:update_dcdc_config	80	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:139:13:process_dcdc_setup	120	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:208:13:process_dcdc_calibration	80	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:241:13:print_dcdc_status	176	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:301:13:process_dcdc_command	96	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:381:13:process_power_command	56	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:406:13:finish_command	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:421:13:finish_legacy_power_command_if_complete	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:441:6:BLC_UartControl_Process	40	static

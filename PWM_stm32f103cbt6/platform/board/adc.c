@@ -46,6 +46,8 @@ static ntc_acq_context_t s_ntc_acq;
 
 /* VDD in microvolts — derived from VREFINT calibration at init. */
 static uint32_t g_adc_vdd_uv = ADC_VDD_DEFAULT_UV;
+static uint32_t g_adc_vrefint_raw = 0U;
+static bool g_adc_vdda_valid = false;
 
 /* MUX settling delay after switch before ADC conversion (microseconds).
  * Spec: V_CELL rate = 10ms. Settling = 150μs gives plenty of margin. */
@@ -78,10 +80,10 @@ static bool __attribute__((unused)) adc1_direct_read_checked(uint8_t channel,
     ADC1->CR2 = (prev_cr2 & ~(ADC_CR2_CONT))
                 | ADC_CR2_ADON;
 
-    /* Set sample time: 239.5 cycles (~26.6μs at 9MHz ADCCLK, max on F1). */
+    /* Set sample time: 13.5 cycles (fast accurate sampling). */
     if (channel < 10) {
         ADC1->SMPR2 &= ~(7U << (channel * 3));
-        ADC1->SMPR2 |= (6U << (channel * 3)); /* 239.5 cycles = 0b110 */
+        ADC1->SMPR2 |= (2U << (channel * 3)); /* 13.5 cycles = 0b010 */
     }
 
     /* Select channel as first and only rank. */
@@ -168,13 +170,12 @@ void MX_ADC1_Init(void) {
     hadc1.Init.NbrOfConversion = ADC1_NUM_CHANNELS;
     if (HAL_ADC_Init(&hadc1) != HAL_OK) { while (1); }
 
-    /* ADC1 sample time: 239.5 cycles (~26.6μs at 9MHz ADCCLK, max on F1).
-     * Spec = 30μs; 239.5 cycles is the closest available (26.6μs @ DIV8). */
+    /* ADC1 sample time: 13.5 cycles (fast accurate sampling). */
     for (int i = 0; i < ADC1_NUM_CHANNELS; i++) {
         ADC_ChannelConfTypeDef sConfig = {0};
         sConfig.Channel = adc1_channels[i];
         sConfig.Rank = i + 1;
-        sConfig.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+        sConfig.SamplingTime = ADC_SAMPLETIME_13CYCLES_5;
         if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK) { while (1); }
     }
 }
@@ -195,8 +196,7 @@ void MX_ADC2_Init(void) {
     ADC_ChannelConfTypeDef sConfig2 = {0};
     sConfig2.Channel = ADC_CHANNEL_1;  /* PA7 = ADC2_IN1 */
     sConfig2.Rank = 1;
-    /* Spec = 6.25μs; 55.5 cycles = 6.17μs @ 9MHz (Δ = 0.08μs). */
-    sConfig2.SamplingTime = ADC_SAMPLETIME_55CYCLES_5;
+    sConfig2.SamplingTime = ADC_SAMPLETIME_13CYCLES_5;
     if (HAL_ADC_ConfigChannel(&hadc2, &sConfig2) != HAL_OK) { while (1); }
 }
 
@@ -235,35 +235,118 @@ void adc_init(void) {
      * On STM32F1, VREFINT is channel 17 on ADC1 only.
      * Formula: VDD_actual = VREFINT × 4095 / VREFINT_raw */
     uint32_t vrefint_raw = adc_read_vrefint();
-    if (vrefint_raw > 0) {
-        g_adc_vdd_uv = (uint32_t)((uint64_t)ADC_VREFINT_UV * ADC_RESOLUTION / vrefint_raw);
+    g_adc_vrefint_raw = vrefint_raw;
+    if (vrefint_raw > 0U) {
+        const uint32_t reconstructed_vdda_uv =
+            (uint32_t)((uint64_t)ADC_VREFINT_UV * ADC_RESOLUTION /
+                       vrefint_raw);
+        const uint32_t calculated_vdda_uv =
+            (uint32_t)(((uint64_t)reconstructed_vdda_uv *
+                        DCDC_ADC_VDDA_CALIBRATION_NUM) /
+                       DCDC_ADC_VDDA_CALIBRATION_DEN);
+        if (calculated_vdda_uv >= ADC_VDDA_MIN_UV &&
+            calculated_vdda_uv <= ADC_VDDA_MAX_UV) {
+            g_adc_vdd_uv = calculated_vdda_uv;
+            g_adc_vdda_valid = true;
+            LOGI("ADC", "VDDA reconstructed=%lumV calibrated=%lumV "
+                 "cal=%lu/%lu\r\n",
+                 (unsigned long)(reconstructed_vdda_uv / 1000UL),
+                 (unsigned long)(calculated_vdda_uv / 1000UL),
+                 (unsigned long)DCDC_ADC_VDDA_CALIBRATION_NUM,
+                 (unsigned long)DCDC_ADC_VDDA_CALIBRATION_DEN);
+        } else {
+            g_adc_vdd_uv = ADC_VDD_DEFAULT_UV;
+            g_adc_vdda_valid = false;
+            LOGE("ADC", "invalid VREFINT raw=%lu calculated_vdda=%lumV\r\n",
+                 (unsigned long)vrefint_raw,
+                 (unsigned long)(calculated_vdda_uv / 1000UL));
+        }
     } else {
         g_adc_vdd_uv = ADC_VDD_DEFAULT_UV;
+        g_adc_vdda_valid = false;
+        LOGE("ADC", "VREFINT conversion unavailable; VDDA invalid\r\n");
     }
 }
 
 /* Read VREFINT channel (ADC1 channel 17) — returns raw 12-bit ADC value.
  * Must not be called while DMA scan is active. */
 uint32_t adc_read_vrefint(void) {
-    ADC_ChannelConfTypeDef sConfig = {0};
-    sConfig.Channel = ADC_CHANNEL_VREFINT;
-    sConfig.Rank = ADC_REGULAR_RANK_1;
-    sConfig.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
-    if (HAL_ADC_ConfigChannel(&hadc1, &sConfig) != HAL_OK) return 0;
+    enum { VREF_DUMMY_COUNT = 4U, VREF_SAMPLE_COUNT = 8U };
+    uint32_t sum = 0U;
+    uint32_t valid_count = 0U;
 
-    HAL_ADC_Start(&hadc1);
-    if (HAL_ADC_PollForConversion(&hadc1, 10) != HAL_OK) {
-        HAL_ADC_Stop(&hadc1);
-        return 0;
+    /* VREFINT is an internal source.  Reconfigure ADC1 through HAL for one
+     * software-triggered rank instead of inheriting the generated scan/DMA
+     * state.  HAL also enables the STM32F1 internal VREFINT path correctly. */
+    (void)HAL_ADC_Stop_DMA(&hadc1);
+    (void)HAL_ADC_Stop(&hadc1);
+
+    hadc1.Init.ExternalTrigConv = ADC_SOFTWARE_START;
+    hadc1.Init.ScanConvMode = ADC_SCAN_DISABLE;
+    hadc1.Init.ContinuousConvMode = DISABLE;
+    hadc1.Init.NbrOfConversion = 1U;
+    if (HAL_ADC_Init(&hadc1) != HAL_OK) {
+        LOGE("ADC", "VREFINT ADC re-init failed\r\n");
+        return 0U;
     }
-    uint32_t val = HAL_ADC_GetValue(&hadc1);
-    HAL_ADC_Stop(&hadc1);
-    return val;
+    if (HAL_ADCEx_Calibration_Start(&hadc1) != HAL_OK) {
+        LOGE("ADC", "VREFINT ADC calibration failed\r\n");
+        return 0U;
+    }
+
+    ADC_ChannelConfTypeDef config = {0};
+    config.Channel = ADC_CHANNEL_VREFINT;
+    config.Rank = ADC_REGULAR_RANK_1;
+    config.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+    if (HAL_ADC_ConfigChannel(&hadc1, &config) != HAL_OK) {
+        LOGE("ADC", "VREFINT channel configuration failed\r\n");
+        return 0U;
+    }
+
+    for (uint32_t index = 0U;
+         index < (VREF_DUMMY_COUNT + VREF_SAMPLE_COUNT);
+         ++index) {
+        if (HAL_ADC_Start(&hadc1) != HAL_OK) {
+            LOGE("ADC", "VREFINT start failed index=%lu\r\n",
+                 (unsigned long)index);
+            return 0U;
+        }
+        if (HAL_ADC_PollForConversion(&hadc1, 10U) != HAL_OK) {
+            LOGE("ADC", "VREFINT timeout index=%lu SR=0x%08lx "
+                 "CR1=0x%08lx CR2=0x%08lx SQR3=0x%08lx\r\n",
+                 (unsigned long)index,
+                 (unsigned long)ADC1->SR,
+                 (unsigned long)ADC1->CR1,
+                 (unsigned long)ADC1->CR2,
+                 (unsigned long)ADC1->SQR3);
+            (void)HAL_ADC_Stop(&hadc1);
+            return 0U;
+        }
+        const uint32_t raw = HAL_ADC_GetValue(&hadc1);
+        (void)HAL_ADC_Stop(&hadc1);
+        if (index >= VREF_DUMMY_COUNT) {
+            sum += raw;
+            ++valid_count;
+        }
+    }
+
+    if (valid_count == 0U) {
+        return 0U;
+    }
+    return sum / valid_count;
 }
 
-/* Get current VDD in microvolts (derived from VREFINT calibration). */
+/* Get the VDDA reconstructed from the latest VREFINT conversion. */
 uint32_t adc_get_vdd_uv(void) {
-    return g_adc_vdd_uv;
+    return (g_adc_vdd_uv != 0U) ? g_adc_vdd_uv : ADC_VDD_DEFAULT_UV;
+}
+
+uint32_t adc_get_vrefint_raw(void) {
+    return g_adc_vrefint_raw;
+}
+
+bool adc_is_vdda_valid(void) {
+    return g_adc_vdda_valid;
 }
 
 static void adc_ntc_configure_single_channel(void) {

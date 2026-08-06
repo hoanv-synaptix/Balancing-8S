@@ -1,0 +1,14 @@
+[INIT]
+PICFIX=1
+VARCount=64
+Version=-1
+ProVersion=645
+SCREENDSIZE=480X272
+SPADDRESS=5000
+[IMG]
+00=00_logo.png
+01=01_overview.png
+02=02_voltage.png
+03=03_temperature.png
+04=04_resistance.png
+05=05_settings (1).png

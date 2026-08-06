@@ -1,6 +1,7 @@
 #include "blc_uart_control.h"
 
 #include "blc_control.h"
+#include "adc.h"
 #include "dcdc_current.h"
 #include "dcdc_power.h"
 #include "dcdc_voltage.h"
@@ -234,6 +235,69 @@ static void process_dcdc_calibration(char *cursor)
              ? "accepted" : "rejected");
 }
 
+static bool s_periodic_status_enabled = false;
+static uint32_t s_last_status_ms = 0U;
+
+static void print_dcdc_status(void)
+{
+    DCDC_PowerStatus_t status;
+    DCDC_CurrentSample_t current_sample;
+    DCDC_VoltageSample_t voltage_sample;
+    DCDC_AdcDiagnostics_t adc_diagnostics;
+    const bool has_current = dcdc_current_get_sample(&current_sample);
+    const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
+    if (DCDC_PowerGetStatus(&status)) {
+        LOGI("DCDC", "status state=%u mode=%u fault=%u duty=%u "
+             "iref=%ld\r\n",
+             (unsigned)status.state,
+             (unsigned)status.mode,
+             (unsigned)status.fault,
+             (unsigned)status.duty_permille,
+             (long)status.current_reference_ma);
+        LOGI("DCDC", "voltage valid=%u raw=%u mv=%lu seq=%lu age_ms=%lu\r\n",
+             (unsigned)has_voltage,
+             has_voltage ? (unsigned)voltage_sample.raw : 0U,
+             has_voltage ? (unsigned long)voltage_sample.voltage_mv : 0UL,
+             has_voltage ? (unsigned long)voltage_sample.sequence : 0UL,
+                 has_voltage ? (unsigned long)
+                 ((HAL_GetTick() * 1000UL -
+                   voltage_sample.timestamp_us) / 1000UL) : 0UL);
+        LOGI("DCDC", "adc vdda=%lumV pa6_pin=%lumV divider=%lu/%lu\r\n",
+             (unsigned long)(adc_get_vdd_uv() / 1000UL),
+             has_voltage ? (unsigned long)(((uint64_t)adc_get_vdd_uv() *
+                 voltage_sample.raw) / DCDC_ADC_RESOLUTION_COUNTS / 1000ULL)
+                         : 0UL,
+             (unsigned long)DCDC_VOLTAGE_DIVIDER_TOP_OHM,
+             (unsigned long)DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM);
+        LOGI("DCDC", "adc vrefint_raw=%lu adc1_sqr3=%lu adc1_smpr2=0x%08lx "
+             "adc1_cr1=0x%08lx adc1_cr2=0x%08lx\r\n",
+             (unsigned long)adc_get_vrefint_raw(),
+             (unsigned long)ADC1->SQR3,
+             (unsigned long)ADC1->SMPR2,
+             (unsigned long)ADC1->CR1,
+             (unsigned long)ADC1->CR2);
+        LOGI("DCDC", "current valid=%u raw=%d ma=%ld seq=%lu age_ms=%lu\r\n",
+             (unsigned)has_current,
+             has_current ? (int)current_sample.raw : 0,
+             has_current ? (long)current_sample.current_ma : 0L,
+             has_current ? (unsigned long)current_sample.sequence : 0UL,
+             has_current ? (unsigned long)
+                 ((HAL_GetTick() * 1000UL -
+                 current_sample.timestamp_us) / 1000UL) : 0UL);
+        if (dcdc_voltage_get_diagnostics(&adc_diagnostics)) {
+            LOGI("DCDC", "adc cb=%lu ht=%lu dma_err=%lu adc_err=%lu "
+                 "last_cb_ms=%lu last_dma_isr=0x%08lx last_adc=0x%08lx\r\n",
+                 (unsigned long)adc_diagnostics.callback_count,
+                 (unsigned long)adc_diagnostics.half_transfer_count,
+                 (unsigned long)adc_diagnostics.dma_error_count,
+                 (unsigned long)adc_diagnostics.adc_error_count,
+                 (unsigned long)adc_diagnostics.last_callback_ms,
+                 (unsigned long)adc_diagnostics.last_dma_isr,
+                 (unsigned long)adc_diagnostics.last_adc_error);
+        }
+    }
+}
+
 static void process_dcdc_command(char *line)
 {
     char *cursor = line;
@@ -277,36 +341,23 @@ static void process_dcdc_command(char *line)
              "<KP_I> <KI_I> <KP_V> <KI_V>; "
              "CAL CURRENT <OFFSET_RAW> <GAIN_NUM> <GAIN_DEN>; "
              "START/STOP/STATUS/DEFAULT\r\n");
-    } else if (strcmp(name, "STATUS") == 0 && value == NULL) {
-        DCDC_PowerStatus_t status;
-        DCDC_CurrentSample_t current_sample;
-        DCDC_VoltageSample_t voltage_sample;
-        const bool has_current = dcdc_current_get_sample(&current_sample);
-        const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
-        if (DCDC_PowerGetStatus(&status)) {
-            LOGI("DCDC", "status state=%u mode=%u fault=%u duty=%u "
-                 "iref=%ld\r\n",
-                 (unsigned)status.state,
-                 (unsigned)status.mode,
-                 (unsigned)status.fault,
-                 (unsigned)status.duty_permille,
-                 (long)status.current_reference_ma);
-            LOGI("DCDC", "voltage valid=%u raw=%u mv=%lu seq=%lu age_ms=%lu\r\n",
-                 (unsigned)has_voltage,
-                 has_voltage ? (unsigned)voltage_sample.raw : 0U,
-                 has_voltage ? (unsigned long)voltage_sample.voltage_mv : 0UL,
-                 has_voltage ? (unsigned long)voltage_sample.sequence : 0UL,
-                 has_voltage ? (unsigned long)
-                     ((HAL_GetTick() * 1000UL -
-                       voltage_sample.timestamp_us) / 1000UL) : 0UL);
-            LOGI("DCDC", "current valid=%u raw=%d ma=%ld seq=%lu age_ms=%lu\r\n",
-                 (unsigned)has_current,
-                 has_current ? (int)current_sample.raw : 0,
-                 has_current ? (long)current_sample.current_ma : 0L,
-                 has_current ? (unsigned long)current_sample.sequence : 0UL,
-                 has_current ? (unsigned long)
-                     ((HAL_GetTick() * 1000UL -
-                       current_sample.timestamp_us) / 1000UL) : 0UL);
+    } else if (strcmp(name, "STATUS") == 0) {
+        if (value != NULL) {
+            if (strcmp(value, "0") == 0 || strcmp(value, "OFF") == 0) {
+                s_periodic_status_enabled = false;
+                LOGI("DCDC", "periodic status OFF\r\n");
+            } else {
+                s_periodic_status_enabled = true;
+                s_last_status_ms = HAL_GetTick();
+                LOGI("DCDC", "periodic status ON (1s)\r\n");
+                print_dcdc_status();
+            }
+        } else {
+            s_periodic_status_enabled = !s_periodic_status_enabled;
+            s_last_status_ms = HAL_GetTick();
+            LOGI("DCDC", "periodic status %s\r\n",
+                 s_periodic_status_enabled ? "ON (1s)" : "OFF");
+            print_dcdc_status();
         }
     } else if (strcmp(name, "MODE") == 0 && value != NULL &&
                next_token(&cursor) == NULL) {
@@ -389,6 +440,13 @@ static void finish_legacy_power_command_if_complete(void)
 
 void BLC_UartControl_Process(void)
 {
+    const uint32_t now_ms = HAL_GetTick();
+    if (s_periodic_status_enabled &&
+        (uint32_t)(now_ms - s_last_status_ms) >= 1000U) {
+        s_last_status_ms = now_ms;
+        print_dcdc_status();
+    }
+
     uint8_t buffer[16];
     const uint16_t count = usart3_rx(buffer, sizeof(buffer));
 

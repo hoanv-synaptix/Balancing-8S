@@ -1,0 +1,34 @@
+Screen,Label,VP,Scale,Decimal,ExampleRaw,ExampleDisplay,X,Y,W,H,ColorRGB565,Note
+Overview,Chenh lech dien ap,0x1000,x100,2,13,0.13,140,86,83,40,0xFDE4,MAX-MIN voltage
+Overview,Dong can bang,0x1001,x10,1,20,2.0,344,86,68,40,0x3693,PWM ACTIVE is static
+Overview,Dien ap max,0x1002,x100,2,1268,12.68,126,195,112,40,0x269D,
+Overview,Nhiet do max,0x1003,x10,1,330,33.0,331,195,95,40,0xF1EB,
+Overview,So binh dien ap max,0x1004,x1,0,3,3,125,248,12,12,0x9517,Only number dynamic, BINH static
+Overview,So binh nhiet do max,0x1005,x1,0,4,4,321,248,12,12,0x9517,Only number dynamic, BINH static
+Voltage,Binh B1,0x1101,x100,2,1265,12.65,94,116,75,27,0x269D,
+Voltage,Binh B2,0x1102,x100,2,1263,12.63,193,116,75,27,0x269D,
+Voltage,Binh B3,0x1103,x100,2,1268,12.68,292,116,75,27,0x269D,
+Voltage,Binh B4,0x1104,x100,2,1255,12.55,391,116,75,27,0x269D,
+Voltage,Binh B5,0x1105,x100,2,1261,12.61,94,211,75,27,0x269D,
+Voltage,Binh B6,0x1106,x100,2,1264,12.64,193,211,75,27,0x269D,
+Voltage,Binh B7,0x1107,x100,2,1259,12.59,292,211,75,27,0x269D,
+Voltage,Binh B8,0x1108,x100,2,1262,12.62,391,211,75,27,0x269D,
+Temperature,Binh B1,0x1201,x10,1,315,31.5,103,116,58,27,0xF4E1,
+Temperature,Binh B2,0x1202,x10,1,322,32.2,199,116,63,27,0xF4E1,
+Temperature,Binh B3,0x1203,x10,1,311,31.1,304,116,50,27,0xF4E1,
+Temperature,Binh B4,0x1204,x10,1,330,33.0,397,116,64,27,0xF4E1,
+Temperature,Binh B5,0x1205,x10,1,320,32.0,100,211,64,27,0xF4E1,
+Temperature,Binh B6,0x1206,x10,1,318,31.8,202,211,58,27,0xF4E1,
+Temperature,Binh B7,0x1207,x10,1,324,32.4,297,211,65,27,0xF4E1,
+Temperature,Binh B8,0x1208,x10,1,329,32.9,397,211,63,27,0xF4E1,
+Resistance,Binh B1,0x1301,x10,1,114,11.4,105,116,53,27,0x847F,
+Resistance,Binh B2,0x1302,x10,1,118,11.8,205,116,52,27,0x847F,
+Resistance,Binh B3,0x1303,x10,1,109,10.9,300,116,58,27,0x847F,
+Resistance,Binh B4,0x1304,x10,1,125,12.5,400,116,57,27,0x847F,
+Resistance,Binh B5,0x1305,x10,1,112,11.2,106,211,52,27,0x847F,
+Resistance,Binh B6,0x1306,x10,1,110,11.0,204,211,53,27,0x847F,
+Resistance,Binh B7,0x1307,x10,1,121,12.1,305,211,49,27,0x847F,
+Resistance,Binh B8,0x1308,x10,1,116,11.6,403,211,52,27,0x847F,
+Settings,Chenh lech dien ap,0x2010,x100,2,5,0.05,345,93,57,36,0xFDE4,Input touch box 318 91 112 42
+Settings,Dong can bang,0x2000,x10,1,20,2.0,354,156,41,36,0x3693,Input touch box 318 154 112 42
+Settings,Bao ve qua nhiet,0x2020,x1,0,55,55,358,220,32,36,0xF1EB,Input touch box 318 217 112 42

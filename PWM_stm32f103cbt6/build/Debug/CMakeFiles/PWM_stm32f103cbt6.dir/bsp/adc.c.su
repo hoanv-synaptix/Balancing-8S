@@ -1,0 +1,9 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:26:13:delay_us	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:38:17:adc1_single_read	32	static
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:78:6:MX_ADC1_Init	32	static
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:100:6:MX_ADC2_Init	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:121:6:MX_ADC1_DMA_Init	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:137:6:adc_init	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:165:10:adc_read_vrefint	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:183:10:adc_get_vdd_uv	4	static
+D:/Projects/PWM/PWM_stm32f103cbt6/bsp/adc.c:217:6:adc_scan_8cells	24	static

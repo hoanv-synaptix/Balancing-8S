@@ -1,0 +1,8 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_control.c:68:13:enter_fault.part.0	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_control.c:83:6:BLC_Control_Init	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_control.c:107:6:BLC_Control_RequestMeasurementCell	32	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_control.c:161:6:BLC_Control_RequestMeasurementStop	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_control.c:194:6:BLC_Control_RequestEnable	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_control.c:220:6:BLC_Control_RequestPwm	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_control.c:252:6:BLC_Control_Process	48	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/blc_control.c:487:22:BLC_Control_GetState	0	static

@@ -1,4 +1,4 @@
-# Install script for directory: D:/Projects/PWM/ESP32_Gateway/main
+# Install script for directory: D:/Projects/PWM/esp32_gateway/main
 
 # Set the install prefix
 if(NOT DEFINED CMAKE_INSTALL_PREFIX)

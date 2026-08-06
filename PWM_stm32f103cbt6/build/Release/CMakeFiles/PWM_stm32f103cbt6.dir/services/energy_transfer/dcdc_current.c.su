@@ -1,0 +1,10 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:30:6:dcdc_current_init	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:44:6:dcdc_current_start	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:56:6:dcdc_current_stop	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:65:6:dcdc_current_process	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:72:6:dcdc_current_publish_raw	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:83:6:dcdc_current_get_sample	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:100:6:dcdc_current_set_calibration	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:111:10:dcdc_current_get_raw_fast	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:116:9:dcdc_current_raw_to_ma_fast	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_current.c:127:6:dcdc_current_is_calibrated	0	static

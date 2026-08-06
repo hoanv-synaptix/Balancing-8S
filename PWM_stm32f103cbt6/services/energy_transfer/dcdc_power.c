@@ -4,8 +4,10 @@
 #include "dcdc_current.h"
 #include "dcdc_voltage.h"
 #include "phase_pwm.h"
+#include "adc.h"
 
 #include "main.h"
+#include "logger.h"
 
 #include <stddef.h>
 
@@ -16,6 +18,14 @@ static int32_t s_ramp_current_ma;
 static uint8_t s_fast_tick_divider;
 static volatile bool s_fast_fault_pending;
 static volatile DCDC_Fault_t s_fast_fault;
+
+static uint32_t dcdc_sample_age_us(uint32_t now_us, uint32_t timestamp_us)
+{
+    /* ADC callback and main loop are concurrent.  A sample may be published
+     * a few microseconds after the loop captured its timestamp; never turn
+     * that small forward skew into an unsigned 32-bit underflow. */
+    return (now_us >= timestamp_us) ? (now_us - timestamp_us) : 0U;
+}
 
 /** @brief Force DCDC output safe and latch a power-manager fault. */
 static void dcdc_power_fault(DCDC_Fault_t fault, uint32_t now_ms)
@@ -108,7 +118,13 @@ bool DCDC_PowerRequestStart(void)
         s_config.overcurrent_limit_ma <= 0 ||
         s_config.overvoltage_limit_mv <= 0 ||
         s_config.voltage_setpoint_mv <= 0 ||
-        !dcdc_current_is_calibrated()) {
+        !dcdc_current_is_calibrated() ||
+        !adc_is_vdda_valid()) {
+        LOGW("DCDC", "start rejected VDDA valid=%u vdda=%lumV "
+             "vrefint_raw=%lu\r\n",
+             adc_is_vdda_valid() ? 1U : 0U,
+             (unsigned long)(adc_get_vdd_uv() / 1000UL),
+             (unsigned long)adc_get_vrefint_raw());
         return false;
     }
 
@@ -180,6 +196,31 @@ void DCDC_PowerForceSafe(void)
 /** @brief Run lifecycle transitions outside the 80 kHz control interrupt. */
 void DCDC_PowerProcess(uint32_t now_ms)
 {
+    /* app_main_loop() performs BLC/UART work before reaching this function.
+     * Refresh the time here so ADC stale checks use the current supervisor
+     * timestamp instead of an old timestamp captured at loop entry. */
+    now_ms = HAL_GetTick();
+
+    DCDC_AdcDiagnostics_t adc_diagnostics;
+    if (g_dcdc_dma_error || g_dcdc_adc_error) {
+        (void)dcdc_voltage_get_diagnostics(&adc_diagnostics);
+        LOGE("DCDC", "ADC/DMA error dma=%u adc=%u cb=%lu seq=%lu "
+             "isr=0x%08lx adc_err=0x%08lx\r\n",
+             g_dcdc_dma_error ? 1U : 0U,
+             g_dcdc_adc_error ? 1U : 0U,
+             (unsigned long)adc_diagnostics.callback_count,
+             (unsigned long)adc_diagnostics.sequence,
+             (unsigned long)adc_diagnostics.last_dma_isr,
+             (unsigned long)adc_diagnostics.last_adc_error);
+        g_dcdc_dma_error = false;
+        g_dcdc_adc_error = false;
+        if (s_status.state != DCDC_STATE_IDLE &&
+            s_status.state != DCDC_STATE_FAULT) {
+            dcdc_power_fault(DCDC_FAULT_ADC, now_ms);
+            return;
+        }
+    }
+
     if (s_fast_fault_pending) {
         s_fast_fault_pending = false;
         dcdc_power_fault(s_fast_fault, now_ms);
@@ -203,12 +244,33 @@ void DCDC_PowerProcess(uint32_t now_ms)
         const uint32_t elapsed_state_ms = now_ms - s_status.state_timestamp_ms;
 
         if (elapsed_state_ms > 10U) {
-            if (!dcdc_current_get_sample(&current_sample) ||
-                !dcdc_voltage_get_sample(&voltage_sample) ||
-                (uint32_t)(now_us - current_sample.timestamp_us) >
-                    DCDC_ADC_STALE_TIMEOUT_US ||
-                (uint32_t)(now_us - voltage_sample.timestamp_us) >
-                    DCDC_ADC_STALE_TIMEOUT_US) {
+            const bool has_current = dcdc_current_get_sample(&current_sample);
+            const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
+            const bool current_stale =
+                has_current &&
+                dcdc_sample_age_us(now_us, current_sample.timestamp_us) >
+                DCDC_ADC_STALE_TIMEOUT_US;
+            const bool voltage_stale =
+                has_voltage &&
+                dcdc_sample_age_us(now_us, voltage_sample.timestamp_us) >
+                DCDC_ADC_STALE_TIMEOUT_US;
+            if (!has_current || !has_voltage || current_stale || voltage_stale) {
+                (void)dcdc_voltage_get_diagnostics(&adc_diagnostics);
+                LOGE("DCDC", "ADC stale now=%lu age_v=%lu age_i=%lu "
+                     "cb=%lu seq=%lu last_cb=%lu dma_err=%lu adc_err=%lu "
+                     "isr=0x%08lx adc_code=0x%08lx\r\n",
+                     (unsigned long)now_ms,
+                     has_voltage ? (unsigned long)dcdc_sample_age_us(
+                         now_us, voltage_sample.timestamp_us) : 0UL,
+                     has_current ? (unsigned long)dcdc_sample_age_us(
+                         now_us, current_sample.timestamp_us) : 0UL,
+                     (unsigned long)adc_diagnostics.callback_count,
+                     (unsigned long)adc_diagnostics.sequence,
+                     (unsigned long)adc_diagnostics.last_callback_ms,
+                     (unsigned long)adc_diagnostics.dma_error_count,
+                     (unsigned long)adc_diagnostics.adc_error_count,
+                     (unsigned long)adc_diagnostics.last_dma_isr,
+                     (unsigned long)adc_diagnostics.last_adc_error);
                 dcdc_power_fault(DCDC_FAULT_ADC, now_ms);
                 return;
             }
@@ -300,7 +362,7 @@ void DCDC_PowerControlTick(uint32_t now_us)
         s_status.state != DCDC_STATE_CV_RUN) {
         return;
     }
-    if (++s_fast_tick_divider >= 8U) {
+    if (++s_fast_tick_divider >= DCDC_VOLTAGE_TICK_DIVIDER) {
         s_fast_tick_divider = 0U;
         if (DCDC_ControllerSlowVoltageTick(dcdc_voltage_get_raw_fast(),
                                            now_us) == DCDC_CONTROLLER_PROTECTION) {

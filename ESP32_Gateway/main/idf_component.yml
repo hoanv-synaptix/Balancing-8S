@@ -1,0 +1,4 @@
+dependencies:
+  idf: "5.5.4"
+  gateway_app:
+    path: ../components/gateway_app

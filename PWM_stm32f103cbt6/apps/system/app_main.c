@@ -146,6 +146,14 @@ void app_main_init(void)
     }
     LOGI("APP", "logger ready\r\n");
 
+    /* Initialize/calibrate ADCs and capture VREFINT before DCDC owns the
+     * ADC1 trigger path.  Without this call adc_get_vdd_uv() remains at the
+     * nominal fallback and the VREFINT diagnostic remains zero. */
+    adc_init();
+    LOGI("APP", "adc initialized vdda=%lumV vrefint_raw=%lu\r\n",
+         (unsigned long)(adc_get_vdd_uv() / 1000UL),
+         (unsigned long)adc_get_vrefint_raw());
+
 #if BLC_CONTROL_ENABLED
     /* ADC1_IN8 is owned by the BLC cell scan. The old NTC HW-test mux must
      * not reconfigure ADC1 while a cell route is selected. */

@@ -1,0 +1,4 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/cmake/stm32cubemx/../../Drivers/CMSIS/Include/core_cm3.h:1762:34:__NVIC_SystemReset	4	static,ignoring_inline_asm
+D:/Projects/PWM/PWM_stm32f103cbt6/User/Libs/stm32_ota_client/stm32_ota_client.c:7:6:STM32_OTA_Client_Init	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/User/Libs/stm32_ota_client/stm32_ota_client.c:18:6:STM32_OTA_Client_Poll	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/User/Libs/stm32_ota_client/stm32_ota_client.c:36:6:HAL_UART_RxCpltCallback	16	static

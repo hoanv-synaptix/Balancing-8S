@@ -1,0 +1,7 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/phase_pwm_control.c:123:14:phase_pwm_init	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/phase_pwm_control.c:135:14:phase_pwm_configure	80	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/phase_pwm_control.c:148:14:phase_pwm_set_duty_permille	4	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/phase_pwm_control.c:187:14:phase_pwm_set_duty_permille_fast	4	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/phase_pwm_control.c:212:14:phase_pwm_set_duty	4	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/phase_pwm_control.c:217:14:phase_pwm_start	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/phase_pwm_control.c:228:14:phase_pwm_stop	0	static

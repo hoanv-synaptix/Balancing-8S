@@ -1,0 +1,6 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_config.c:23:9:DCDC_ConfigValidate	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_config.c:45:6:DCDC_ConfigReset	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_config.c:53:10:DCDC_ConvertVrefToVddaUv	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_config.c:66:10:DCDC_ConvertPa6ToVoutMv	80	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_config.c:81:9:DCDC_ConvertPa7ToCurrentMa	104	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_config.c:112:10:DCDC_ConvertCellToMv	80	static

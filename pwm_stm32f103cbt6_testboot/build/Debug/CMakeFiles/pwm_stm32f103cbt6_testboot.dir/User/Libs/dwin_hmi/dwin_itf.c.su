@@ -1,4 +1,0 @@
-D:/Projects/PWM/pwm_stm32f103cbt6_testboot/User/Libs/dwin_hmi/dwin_itf.c:11:14:dwin_itf_uart_abort	24	static
-D:/Projects/PWM/pwm_stm32f103cbt6_testboot/User/Libs/dwin_hmi/dwin_itf.c:16:14:dwin_itf_uart_receive_to_idle_dma	24	static
-D:/Projects/PWM/pwm_stm32f103cbt6_testboot/User/Libs/dwin_hmi/dwin_itf.c:22:14:dwin_itf_uart_transmit_dma	24	static
-D:/Projects/PWM/pwm_stm32f103cbt6_testboot/User/Libs/dwin_hmi/dwin_itf.c:33:6:HAL_UART_TxCpltCallback	16	static

@@ -113,7 +113,7 @@ static pwm_status_t phase_pwm_apply_internal(TIM_HandleTypeDef *htim,
     phase_pwm_half_period_ticks = config.arr;
     phase_pwm_deadtime_ticks = config.deadtime_ticks;
     phase_pwm_fast_ticks_per_permille_q16 =
-        (((phase_pwm_half_period_ticks - phase_pwm_deadtime_ticks) / 2U) * 65536UL) /
+        (phase_pwm_half_period_ticks * 65536UL) /
         1000UL;
 
     return PWM_OK;

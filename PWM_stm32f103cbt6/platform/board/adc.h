@@ -21,6 +21,8 @@ extern DMA_HandleTypeDef hdma_adc1;
 
 /* VDD default if VREFINT calibration fails (3.3V nominal) */
 #define ADC_VDD_DEFAULT_UV     3300000U
+#define ADC_VDDA_MIN_UV        2700000U
+#define ADC_VDDA_MAX_UV        3600000U
 
 /* ADC1 channel assignments:
  *   DMA scan (non-MUX):
@@ -86,8 +88,10 @@ bool ADC_CellScanIsBusy(void);
 /* Read VREFINT (internal 1.2V reference) — used for VDD calibration.
  * Returns raw 12-bit ADC value. Must not be called during DMA scan. */
 uint32_t adc_read_vrefint(void);
+uint32_t adc_get_vrefint_raw(void);
 
 /* Get calibrated VDD in microvolts (updated after VREFINT read at init). */
 uint32_t adc_get_vdd_uv(void);
+bool adc_is_vdda_valid(void);
 
 #endif // ADC_H

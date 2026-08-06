@@ -39,6 +39,6 @@ endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("D:/Projects/PWM/ESP32_Gateway/build/esp-idf/esp_system/port/cmake_install.cmake")
+  include("D:/Projects/PWM/esp32_gateway/build/esp-idf/esp_system/port/cmake_install.cmake")
 endif()
 

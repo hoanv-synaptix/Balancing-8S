@@ -1,4 +1,4 @@
-# Install script for directory: D:/Projects/PWM/ESP32_Gateway
+# Install script for directory: D:/Projects/PWM/esp32_gateway
 
 # Set the install prefix
 if(NOT DEFINED CMAKE_INSTALL_PREFIX)
@@ -39,7 +39,7 @@ endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
-  include("D:/Projects/PWM/ESP32_Gateway/build/esp-idf/cmake_install.cmake")
+  include("D:/Projects/PWM/esp32_gateway/build/esp-idf/cmake_install.cmake")
 endif()
 
 if(CMAKE_INSTALL_COMPONENT)
@@ -57,6 +57,6 @@ endif()
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   string(REPLACE ";" "\n" CMAKE_INSTALL_MANIFEST_CONTENT
        "${CMAKE_INSTALL_MANIFEST_FILES}")
-  file(WRITE "D:/Projects/PWM/ESP32_Gateway/build/${CMAKE_INSTALL_MANIFEST}"
+  file(WRITE "D:/Projects/PWM/esp32_gateway/build/${CMAKE_INSTALL_MANIFEST}"
      "${CMAKE_INSTALL_MANIFEST_CONTENT}")
 endif()

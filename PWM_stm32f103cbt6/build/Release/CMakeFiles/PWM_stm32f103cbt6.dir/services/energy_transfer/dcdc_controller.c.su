@@ -1,0 +1,13 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:48:13:dcdc_controller_init_pi	152	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:79:6:DCDC_ControllerInit	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:93:6:DCDC_ControllerSetConfig	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:107:6:DCDC_ControllerSetMode	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:123:6:DCDC_ControllerSetCurrentReference	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:135:6:DCDC_ControllerSetVoltageSetpoint	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:147:6:DCDC_ControllerReset	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:163:25:DCDC_ControllerProcess	32	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:267:6:DCDC_ControllerGetConfig	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:277:6:DCDC_ControllerGetStatus	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:287:10:DCDC_ControllerGetDutyCommandPermille	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:298:25:DCDC_ControllerFastCurrentTick	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_controller.c:336:25:DCDC_ControllerSlowVoltageTick	16	static

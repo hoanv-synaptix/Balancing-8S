@@ -12,7 +12,7 @@ static void test_config_and_conversion(void)
         .vdda_uv = 3300000UL,
         .vrefint_raw = 1489U,
         .current_offset_raw = 100,
-        .current_gain_num = 10,
+        .current_gain_num = 1,
         .current_gain_den = 1,
         .cell_gain_num = 1U,
         .cell_gain_den = 1U,
@@ -30,7 +30,7 @@ static void test_config_and_conversion(void)
 
     assert(DCDC_ConvertVrefToVddaUv(1500U) == 3276000UL);
     assert(DCDC_ConvertPa6ToVoutMv(2048U, 3300000UL) > 25000UL);
-    assert(DCDC_ConvertPa7ToCurrentMa(110U, &calibration) == 100);
+    assert(DCDC_ConvertPa7ToCurrentMa(110U, 3300000UL, &calibration) == 25);
     assert(DCDC_ConvertCellToMv(4095U, 3300000UL, &calibration) == 3300U);
 }
 

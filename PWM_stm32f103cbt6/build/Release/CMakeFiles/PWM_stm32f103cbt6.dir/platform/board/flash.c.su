@@ -1,0 +1,6 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/platform/board/flash.c:6:6:crc_init	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/platform/board/flash.c:11:10:flash_crc32	4	static
+D:/Projects/PWM/PWM_stm32f103cbt6/platform/board/flash.c:37:6:settings_save	72	static
+D:/Projects/PWM/PWM_stm32f103cbt6/platform/board/flash.c:74:6:settings_validate	32	static
+D:/Projects/PWM/PWM_stm32f103cbt6/platform/board/flash.c:27:6:settings_load	0	static
+D:/Projects/PWM/PWM_stm32f103cbt6/platform/board/flash.c:86:6:settings_get_defaults	8	static

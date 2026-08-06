@@ -13,6 +13,21 @@ typedef struct
     bool valid;
 } DCDC_VoltageSample_t;
 
+typedef struct
+{
+    uint32_t callback_count;
+    uint32_t half_transfer_count;
+    uint32_t dma_error_count;
+    uint32_t adc_error_count;
+    uint32_t last_callback_ms;
+    uint32_t last_dma_isr;
+    uint32_t last_adc_error;
+    uint32_t sequence;
+} DCDC_AdcDiagnostics_t;
+
+extern volatile bool g_dcdc_dma_error;
+extern volatile bool g_dcdc_adc_error;
+
 /* DCDC voltage monitor — hardware-triggered ADC1 via TIM3 TRGO.
  *
  * DCDC feedback sampling is synchronized at 80 kHz (12.5 μs period).
@@ -37,5 +52,9 @@ void dcdc_voltage_stop(void);
 void dcdc_voltage_start(void);
 bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample);
 uint16_t dcdc_voltage_get_raw_fast(void);
+bool dcdc_voltage_get_diagnostics(DCDC_AdcDiagnostics_t *diagnostics);
+
+/* Called from the DMA IRQ; records flags without logging in interrupt context. */
+void dcdc_voltage_record_dma_irq(uint32_t dma_isr);
 
 #endif // DCDC_VOLTAGE_H

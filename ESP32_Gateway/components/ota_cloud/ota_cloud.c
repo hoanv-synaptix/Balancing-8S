@@ -181,19 +181,20 @@ static esp_err_t load_state_locked(void) {
     memset(&s_cfg, 0, sizeof(s_cfg));
     memset(&s_status, 0, sizeof(s_status));
 
+    // Always set defaults FIRST before reading NVS
     s_cfg.auto_check = true;
     s_cfg.auto_flash = true;
     s_cfg.check_interval_sec = OTA_DEFAULT_CHECK_INTERVAL_SEC;
-
-    s_status.state = OTA_STATE_IDLE;
-    s_status.check_interval_sec = OTA_DEFAULT_CHECK_INTERVAL_SEC;
-    s_status.auto_check = true;
-    s_status.auto_flash = true;
+    safe_copy(s_cfg.manifest_url, sizeof(s_cfg.manifest_url), CONFIG_OTA_MANIFEST_URL);
     safe_copy(s_status.current_version_label, sizeof(s_status.current_version_label), "0.0.0");
 
     nvs_handle_t nvs;
     esp_err_t err = nvs_open(OTA_NVS_NAMESPACE, NVS_READONLY, &nvs);
-    if (err == ESP_ERR_NVS_NOT_FOUND) return ESP_OK;
+    if (err == ESP_ERR_NVS_NOT_FOUND) {
+        // NVS namespace doesn't exist yet - use defaults, that's fine
+        ESP_LOGI(TAG, "No OTA NVS config found, using defaults. manifest=%s", s_cfg.manifest_url);
+        return ESP_OK;
+    }
     if (err != ESP_OK) return err;
 
     uint8_t pending = 0;
@@ -206,9 +207,13 @@ static esp_err_t load_state_locked(void) {
     s_cfg.auto_check = true;
     s_cfg.auto_flash = true;
     if (nvs_get_u32(nvs, OTA_KEY_CHECK_INTERVAL, &interval) == ESP_OK && interval > 0) s_cfg.check_interval_sec = interval;
-    if (nvs_get_str(nvs, OTA_KEY_MANIFEST_URL, s_cfg.manifest_url, &len) != ESP_OK || s_cfg.manifest_url[0] == '\0') {
-        safe_copy(s_cfg.manifest_url, sizeof(s_cfg.manifest_url), CONFIG_OTA_MANIFEST_URL);
+    // Only override manifest URL from NVS if it's non-empty
+    char nvs_url[sizeof(s_cfg.manifest_url)] = {0};
+    size_t nvs_url_len = sizeof(nvs_url);
+    if (nvs_get_str(nvs, OTA_KEY_MANIFEST_URL, nvs_url, &nvs_url_len) == ESP_OK && nvs_url[0] != '\0') {
+        safe_copy(s_cfg.manifest_url, sizeof(s_cfg.manifest_url), nvs_url);
     }
+    // else keep the default CONFIG_OTA_MANIFEST_URL already set above
 
     if (nvs_get_i32(nvs, OTA_KEY_CURRENT_VERSION, &current_version) == ESP_OK) s_status.current_version_code = current_version;
     if (nvs_get_str(nvs, OTA_KEY_CURRENT_LABEL, s_status.current_version_label, &lbl_len) != ESP_OK) {
@@ -530,7 +535,12 @@ static esp_err_t download_firmware(const ota_manifest_t *m) {
 
 static bool should_skip_version(const ota_manifest_t *m, bool force) {
     if (force) return false;
-    if (m->version_code <= s_status.current_version_code) return true;
+    ESP_LOGI("ota_cloud", "Version check: current=%ld, manifest=%ld", 
+             (long)s_status.current_version_code, (long)m->version_code);
+    if (m->version_code <= s_status.current_version_code) {
+        ESP_LOGW("ota_cloud", "Skipping: manifest version is not newer than current");
+        return true;
+    }
     if (s_last_failed_version_code == (uint32_t) m->version_code && s_last_failed_ms != 0) {
         uint64_t now = mg_millis();
         if (now >= s_last_failed_ms && (now - s_last_failed_ms) < OTA_FAILED_RETRY_COOLDOWN_MS) return true;

@@ -1,0 +1,16 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:22:17:dcdc_sample_age_us	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:31:13:dcdc_power_fault	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:46:6:DCDC_PowerInit	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:71:6:DCDC_PowerSetMode	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:81:6:DCDC_PowerSetConfig	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:92:6:DCDC_PowerGetConfig	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:102:6:DCDC_PowerSetCurrentCalibration	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:112:6:DCDC_PowerRequestStart	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:150:6:DCDC_PowerRequestStop	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:166:6:DCDC_PowerRequestMeasurementGap	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:183:6:DCDC_PowerForceSafe	8	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:197:6:DCDC_PowerProcess	192	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:357:6:DCDC_PowerControlTick	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:391:6:DCDC_PowerGetStatus	16	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:401:6:DCDC_PowerIsSafeToMeasure	4	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/dcdc_power.c:406:10:DCDC_PowerGetDutyFast	4	static

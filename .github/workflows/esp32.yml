@@ -1,0 +1,37 @@
+name: ESP32 Build CI
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    paths:
+      - 'ESP32_Gateway/**'
+      - '.github/workflows/esp32.yml'
+  pull_request:
+    branches: [ "main", "master" ]
+    paths:
+      - 'ESP32_Gateway/**'
+      - '.github/workflows/esp32.yml'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout repository
+      uses: actions/checkout@v3
+
+    - name: Build ESP-IDF Project
+      uses: espressif/esp-idf-ci-action@v1
+      with:
+        esp_idf_version: v5.1
+        target: esp32
+        path: 'ESP32_Gateway'
+
+    - name: Upload Artifacts
+      uses: actions/upload-artifact@v3
+      with:
+        name: esp32-firmware
+        path: |
+          ESP32_Gateway/build/bootloader/bootloader.bin
+          ESP32_Gateway/build/partition_table/partition-table.bin
+          ESP32_Gateway/build/*.bin

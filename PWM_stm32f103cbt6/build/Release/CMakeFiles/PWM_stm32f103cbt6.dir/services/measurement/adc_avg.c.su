@@ -1,0 +1,2 @@
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/adc_avg.c:40:6:adc_avg_push_sample	20	static,ignoring_inline_asm
+D:/Projects/PWM/PWM_stm32f103cbt6/services/measurement/adc_avg.c:59:6:adc_avg_compute	32	static

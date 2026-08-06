@@ -1,0 +1,940 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DWIN 480x272 HMI Simulator</title>
+    <!-- Tailwind CSS utilized strictly for centering layout and grid helpers -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@700;800;900&display=swap" rel="stylesheet">
+    
+    <style>
+        body {
+            background-color: #06080e;
+            font-family: 'Inter', 'Segoe UI', Arial, sans-serif;
+            color: #ffffff;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+        
+        /* STRICT DWIN HARDWARE DIMENSIONS (480x272) - Ideal for exact coordinates mapping */
+        .dwin-screen {
+            width: 480px;
+            height: 272px;
+            background-color: #000000;
+            position: relative;
+            overflow: hidden;
+            border: 2px solid #2d3748;
+            box-sizing: border-box;
+        }
+
+        /* Industrial flat touch buttons */
+        .hmi-btn {
+            background-color: #0a0a0a;
+            border: 1px solid #1f1f1f;
+            color: #777777;
+            font-family: 'Inter', sans-serif;
+            font-weight: 950;
+            text-align: center;
+            cursor: pointer;
+            height: 100%;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            box-sizing: border-box;
+        }
+        
+        .hmi-btn:active {
+            background-color: #1a1a1a;
+        }
+
+        .hmi-btn-active {
+            background-color: #000000;
+            border: 1px solid #00ffff;
+            color: #00ffff;
+        }
+
+        /* Grid elements style */
+        .cell-border {
+            border: 1px solid #1a1a1a;
+            background-color: #020202;
+        }
+
+        .hmi-header {
+            height: 46px;
+            width: 100%;
+            display: grid;
+            grid-template-columns: 178px 1fr;
+            align-items: center;
+            column-gap: 9px;
+            padding: 4px 8px;
+            background: linear-gradient(90deg, #050505 0%, #0a0d12 58%, #050505 100%);
+            border-bottom: 1px solid #1a1a1a;
+        }
+
+        .brand-logo-frame {
+            width: 178px;
+            height: 38px;
+            display: flex;
+            align-items: center;
+            justify-content: flex-start;
+            overflow: hidden;
+        }
+
+        .brand-logo {
+            width: 178px;
+            height: 38px;
+            object-fit: contain;
+            object-position: left center;
+            display: block;
+        }
+
+        .product-title {
+            min-width: 0;
+            height: 34px;
+            display: grid;
+            grid-template-columns: 3px 1fr;
+            align-items: center;
+            column-gap: 7px;
+            padding: 0 2px 0 0;
+        }
+
+        .product-title::before {
+            content: "";
+            width: 2px;
+            height: 24px;
+            background: linear-gradient(180deg, #B9DE5D 0%, #A8D554 45%, #1BA218 100%);
+            opacity: 0.9;
+        }
+
+        .product-name {
+            color: #A8D554;
+            font-family: 'Inter', 'Segoe UI', Arial, sans-serif;
+            font-size: 16px;
+            line-height: 1.05;
+            font-weight: 900;
+            letter-spacing: 0.4px;
+            white-space: nowrap;
+            text-transform: uppercase;
+        }
+
+        .metric-grid {
+            height: 100%;
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-rows: repeat(2, minmax(0, 1fr));
+            gap: 4px;
+            padding: 2px;
+        }
+
+        .metric-card {
+            padding: 5px 6px 4px;
+            display: grid;
+            grid-template-rows: 18px 1fr 16px;
+            align-items: center;
+            justify-items: stretch;
+            min-width: 0;
+        }
+
+        .metric-head {
+            display: flex;
+            align-items: start;
+            justify-content: space-between;
+            gap: 6px;
+            min-width: 0;
+        }
+
+        .metric-label {
+            font-family: 'Inter', sans-serif;
+            font-size: 12px;
+            line-height: 1;
+            color: #8a94a6;
+            font-weight: 950;
+            text-transform: uppercase;
+            white-space: nowrap;
+            text-align: left;
+            letter-spacing: 0.25px;
+        }
+
+        .metric-value {
+            justify-self: center;
+            font-size: 40px;
+            line-height: 1;
+            font-weight: 950;
+            letter-spacing: 0;
+            white-space: nowrap;
+        }
+
+        .metric-footer {
+            display: flex;
+            align-items: end;
+            justify-content: space-between;
+            width: 100%;
+            gap: 4px;
+        }
+
+        .metric-id,
+        .metric-unit {
+            font-family: 'Inter', sans-serif;
+            font-size: 11px;
+            line-height: 1;
+            color: #a9b4c4;
+            font-weight: 950;
+            white-space: nowrap;
+            letter-spacing: 0.2px;
+        }
+
+        .metric-dynamic-id {
+            display: inline-block;
+            min-width: 8px;
+            margin-left: 4px;
+        }
+
+        .metric-unit {
+            color: #94a3b8;
+            text-align: right;
+        }
+
+
+        .screen-title-bar {
+            height: 28px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 8px;
+            border: 1px solid #1a1a1a;
+            background: #090909;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            line-height: 1;
+            font-weight: 950;
+            letter-spacing: 0.25px;
+        }
+
+        .screen-unit {
+            font-size: 11px;
+            color: #94a3b8;
+            font-weight: 900;
+            white-space: nowrap;
+        }
+
+        .data-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            grid-template-rows: repeat(2, minmax(0, 1fr));
+            gap: 4px;
+            flex: 1;
+            margin-top: 4px;
+            min-height: 0;
+        }
+
+        .data-card {
+            height: 100%;
+            min-width: 0;
+            padding: 5px 6px 4px;
+            border: 1px solid #1a1a1a;
+            background: #020202;
+            display: grid;
+            grid-template-rows: 18px 1fr 16px;
+            align-items: center;
+            justify-items: stretch;
+        }
+
+        .data-label {
+            justify-self: start;
+            font-family: 'Inter', sans-serif;
+            font-size: 12px;
+            color: #8a94a6;
+            font-weight: 950;
+            line-height: 1;
+            text-transform: uppercase;
+            white-space: nowrap;
+            letter-spacing: 0.2px;
+        }
+
+        .data-value {
+            justify-self: center;
+            font-size: 27px;
+            line-height: 1;
+            font-weight: 950;
+            white-space: nowrap;
+            letter-spacing: 0;
+        }
+
+        .data-unit {
+            justify-self: end;
+            align-self: end;
+            text-align: right;
+            font-family: 'Inter', sans-serif;
+            font-size: 12px;
+            line-height: 1;
+            color: #94a3b8;
+            font-weight: 950;
+        }
+
+        .settings-grid {
+            display: grid;
+            grid-template-columns: 1fr;
+            grid-template-rows: repeat(3, minmax(0, 1fr));
+            gap: 4px;
+            flex: 1;
+            margin-top: 4px;
+            min-height: 0;
+        }
+
+        .setting-card {
+            border: 1px solid #1a1a1a;
+            background: #020202;
+            padding: 6px 7px;
+            display: grid;
+            grid-template-columns: 1fr 150px;
+            grid-template-rows: 23px 19px;
+            column-gap: 8px;
+            align-content: center;
+            align-items: center;
+            min-width: 0;
+        }
+
+        .setting-label {
+            grid-column: 1;
+            grid-row: 1;
+            align-self: start;
+            font-size: 17px;
+            line-height: 1;
+            color: #f1f5f9;
+            font-weight: 950;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            letter-spacing: 0.2px;
+        }
+
+        .setting-range {
+            grid-column: 1;
+            grid-row: 2;
+            align-self: end;
+            font-size: 13px;
+            line-height: 1;
+            color: #9aa6b6;
+            font-weight: 950;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .setting-value-wrap {
+            grid-column: 2;
+            grid-row: 1 / 3;
+            display: grid;
+            grid-template-columns: 112px 1fr;
+            gap: 6px;
+            align-items: end;
+            justify-self: end;
+            align-self: center;
+            width: 150px;
+        }
+
+        .setting-value-btn {
+            width: 112px;
+            height: 42px;
+            background: #0f0f0f;
+            border: 1px solid #333333;
+            font-size: 27px;
+            line-height: 1;
+            font-weight: 950;
+            text-align: center;
+        }
+
+        .setting-unit {
+            align-self: end;
+            padding-bottom: 3px;
+            color: #94a3b8;
+            font-family: 'Inter', sans-serif;
+            font-size: 13px;
+            line-height: 1;
+            font-weight: 950;
+            text-align: left;
+        }
+        .side-nav {
+            height: 100%;
+            display: grid;
+            grid-template-rows: repeat(5, 1fr);
+            gap: 4px;
+        }
+
+        body.dwin-export-mode {
+            width: 480px;
+            height: 272px;
+            min-height: 272px;
+            margin: 0;
+            padding: 0 !important;
+            display: block !important;
+            overflow: hidden;
+            background: #000000;
+        }
+
+        body.dwin-export-mode #dwinCanvas {
+            border: 0;
+        }
+
+        body.dwin-export-mode > div:not(#dwinCanvas) {
+            display: none !important;
+        }
+
+        body.dwin-static-export #ov-deltaV,
+        body.dwin-static-export #ov-current,
+        body.dwin-static-export #ov-max-volt,
+        body.dwin-static-export #ov-max-temp,
+        body.dwin-static-export #ov-max-volt-cell,
+        body.dwin-static-export #ov-max-temp-cell,
+        body.dwin-static-export #val-vp2000,
+        body.dwin-static-export #val-vp2010,
+        body.dwin-static-export #val-vp2020,
+        body.dwin-static-export [id^="v-val-b"],
+        body.dwin-static-export [id^="t-val-b"],
+        body.dwin-static-export [id^="r-val-b"] {
+            visibility: hidden !important;
+        }
+    </style>
+</head>
+<body class="flex flex-col items-center justify-center min-h-screen p-4">
+
+    <!-- Active HMI Core Container -->
+    <div id="dwinCanvas" class="dwin-screen flex flex-row">
+        
+        <!-- LEFT SIDEBAR NAVIGATION (Width: 80px, Height: 272px) -->
+        <div class="w-[80px] h-full bg-[#000000] border-r border-[#1a1a1a] py-1 px-1 z-10">
+            <div class="side-nav">
+                <button onclick="switchScreen('overview')" id="nav-overview" class="w-full hmi-btn hmi-btn-active">
+                    <div class="text-[11px] tracking-tighter uppercase leading-tight">TỔNG<br>QUAN</div>
+                </button>
+                <button onclick="switchScreen('voltage')" id="nav-voltage" class="w-full hmi-btn">
+                    <div class="text-[11px] tracking-tighter uppercase leading-tight">ĐIỆN<br>ÁP</div>
+                </button>
+                <button onclick="switchScreen('temp')" id="nav-temp" class="w-full hmi-btn">
+                    <div class="text-[11px] tracking-tighter uppercase leading-tight">NHIỆT<br>ĐỘ</div>
+                </button>
+                <button onclick="switchScreen('resistance')" id="nav-resistance" class="w-full hmi-btn">
+                    <div class="text-[11px] tracking-tighter uppercase leading-tight">NỘI<br>TRỞ</div>
+                </button>
+                <button onclick="switchScreen('settings')" id="nav-settings" class="w-full hmi-btn">
+                    <div class="text-[11px] tracking-tighter uppercase leading-tight">CÀI<br>ĐẶT</div>
+                </button>
+            </div>
+        </div>
+
+        <!-- RIGHT WORKSPACE (Width: 400px, Height: 272px) -->
+        <div class="w-[400px] h-full flex flex-col relative bg-[#000000]">
+            
+            <!-- HMI Header Brand Bar -->
+            <div class="hmi-header">
+                <div class="brand-logo-frame">
+                    <img src="logo-transparent.png" alt="Bamboo HLS" class="brand-logo">
+                </div>
+
+                <div class="product-title">
+                    <span class="product-name">BATTERY BALANCER</span>
+                </div>
+            </div>
+
+            <!-- Display Area -->
+            <div class="flex-1 w-full p-1 relative">
+                
+                <!-- SCREEN 1: TỔNG QUAN (OVERVIEW) -->
+                <div id="screen-overview" class="screen-content h-full flex flex-col justify-between">
+                    <div class="metric-grid">
+                        <!-- 1. Delta V -->
+                        <div class="cell-border metric-card">
+                            <span class="metric-label">Chênh lệch ΔV</span>
+                            <span id="ov-deltaV" class="metric-value text-amber-400">0.02</span>
+                            <div class="metric-footer">
+                                <span class="metric-id">MAX - MIN</span>
+                                <span class="metric-unit">V</span>
+                            </div>
+                        </div>
+                        
+                        <!-- 2. Dòng cân bằng thực tế -->
+                        <div class="cell-border metric-card">
+                            <span class="metric-label">Dòng cân bằng</span>
+                            <span id="ov-current" class="metric-value text-emerald-400">2.0</span>
+                            <div class="metric-footer">
+                                <span class="metric-id" id="ov-current-status">PWM ACTIVE</span>
+                                <span class="metric-unit">A</span>
+                            </div>
+                        </div>
+
+                        <!-- 3. Điện áp lớn nhất (Max Volt) -->
+                        <div class="cell-border metric-card">
+                            <span class="metric-label">Điện áp Max</span>
+                            <span id="ov-max-volt" class="metric-value text-cyan-400">12.68</span>
+                            <div class="metric-footer">
+                                <span class="metric-id"><span>BÌNH</span><span id="ov-max-volt-cell" class="metric-dynamic-id">3</span></span>
+                                <span class="metric-unit">V</span>
+                            </div>
+                        </div>
+
+                        <!-- 4. Nhiệt độ lớn nhất (Max Temp) -->
+                        <div class="cell-border metric-card">
+                            <span class="metric-label">Nhiệt độ Max</span>
+                            <span id="ov-max-temp" class="metric-value text-rose-500">33.0</span>
+                            <div class="metric-footer">
+                                <span class="metric-id"><span>BÌNH</span><span id="ov-max-temp-cell" class="metric-dynamic-id">4</span></span>
+                                <span class="metric-unit">°C</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- SCREEN 2: ĐIỆN ÁP (VOLTAGE) -->
+                <div id="screen-voltage" class="screen-content h-full hidden flex flex-col justify-between">
+                    <div class="screen-title-bar">
+                        <span class="text-cyan-400">ĐIỆN ÁP ẮC QUY</span>
+                        <span class="screen-unit">Đơn vị: V</span>
+                    </div>
+                    <div class="data-grid">
+                        <div id="vol-static-grid" class="contents"></div>
+                    </div>
+                </div>
+
+                <!-- SCREEN 3: NHIỆT ĐỘ (TEMPERATURE) -->
+                <div id="screen-temp" class="screen-content h-full hidden flex flex-col justify-between">
+                    <div class="screen-title-bar">
+                        <span class="text-amber-500">NHIỆT ĐỘ ẮC QUY</span>
+                        <span class="screen-unit">Đơn vị: °C</span>
+                    </div>
+                    <div class="data-grid">
+                        <div id="temp-static-grid" class="contents"></div>
+                    </div>
+                </div>
+
+                <!-- SCREEN 4: NỘI TRỞ (RESISTANCE) -->
+                <div id="screen-resistance" class="screen-content h-full hidden flex flex-col justify-between">
+                    <div class="screen-title-bar">
+                        <span class="text-indigo-400">NỘI TRỞ KHÁNG</span>
+                        <span class="screen-unit">Đơn vị: mΩ</span>
+                    </div>
+                    <div class="data-grid">
+                        <div id="res-static-grid" class="contents"></div>
+                    </div>
+                </div>
+
+                <!-- SCREEN 5: CÀI ĐẶT (SETTINGS) -->
+                <div id="screen-settings" class="screen-content h-full hidden flex flex-col justify-between font-sans">
+                    <div class="screen-title-bar">
+                        <span class="text-rose-500">THIẾT LẬP THAM SỐ</span>
+                        <span class="screen-unit text-yellow-500">Chạm số để sửa</span>
+                    </div>
+                    
+                    <div class="settings-grid">
+                        <div class="setting-card">
+                            <span class="setting-label">Chênh lệch điện áp</span>
+                            <span class="setting-range">0.01 - 0.20V</span>
+                            <div class="setting-value-wrap">
+                                <button onclick="openKeyboard('2010', 'Delta V (V)', 0.01, 0.20)" class="setting-value-btn text-amber-400">
+                                    <span id="val-vp2010">0.05</span>
+                                </button>
+                                <span class="setting-unit">V</span>
+                            </div>
+                        </div>
+
+                        <div class="setting-card">
+                            <span class="setting-label">Dòng cân bằng</span>
+                            <span class="setting-range">0.5 - 2.0A</span>
+                            <div class="setting-value-wrap">
+                                <button onclick="openKeyboard('2000', 'Dòng Cực Đại (A)', 0.5, 2.0)" class="setting-value-btn text-emerald-400">
+                                    <span id="val-vp2000">2.0</span>
+                                </button>
+                                <span class="setting-unit">A</span>
+                            </div>
+                        </div>
+
+                        <div class="setting-card">
+                            <span class="setting-label">Bảo vệ quá nhiệt</span>
+                            <span class="setting-range">35 - 75°C</span>
+                            <div class="setting-value-wrap">
+                                <button onclick="openKeyboard('2020', 'Bảo vệ quá nhiệt (°C)', 35, 75)" class="setting-value-btn text-rose-400">
+                                    <span id="val-vp2020">55</span>
+                                </button>
+                                <span class="setting-unit">°C</span>
+                            </div>
+                        </div>
+
+                    </div>
+                </div>
+
+                <!-- DWIN STANDARD NUMERIC KEYPAD OVERLAY (Flat UI, Instant Show/Hide) -->
+                <div id="dwin-keypad" class="absolute inset-y-0 right-0 w-[170px] bg-[#050505] border-l border-[#333333] p-1 flex flex-col justify-between hidden z-50">
+                    <div class="bg-black p-1 border border-[#222222] text-[9px]">
+                        <div class="text-slate-400 font-bold" id="kp-title">Nhập trị số:</div>
+                        <div class="flex justify-between items-center mt-0.5">
+                            <span class="text-cyan-400 font-black text-xs" id="kp-buffer">0.00</span>
+                            <span class="text-slate-500 text-[6.5px]" id="kp-range">[0-100]</span>
+                        </div>
+                    </div>
+                    <div class="grid grid-cols-3 gap-0.5 my-0.5 flex-1 text-xs">
+                        <button onclick="kpPush('7')" class="bg-[#111] border border-[#222] font-bold py-1.5">7</button>
+                        <button onclick="kpPush('8')" class="bg-[#111] border border-[#222] font-bold py-1.5">8</button>
+                        <button onclick="kpPush('9')" class="bg-[#111] border border-[#222] font-bold py-1.5">9</button>
+                        
+                        <button onclick="kpPush('4')" class="bg-[#111] border border-[#222] font-bold py-1.5">4</button>
+                        <button onclick="kpPush('5')" class="bg-[#111] border border-[#222] font-bold py-1.5">5</button>
+                        <button onclick="kpPush('6')" class="bg-[#111] border border-[#222] font-bold py-1.5">6</button>
+                        
+                        <button onclick="kpPush('1')" class="bg-[#111] border border-[#222] font-bold py-1.5">1</button>
+                        <button onclick="kpPush('2')" class="bg-[#111] border border-[#222] font-bold py-1.5">2</button>
+                        <button onclick="kpPush('3')" class="bg-[#111] border border-[#222] font-bold py-1.5">3</button>
+                        
+                        <button onclick="kpPush('.')" class="bg-[#111] border border-[#222] font-bold py-1.5">.</button>
+                        <button onclick="kpPush('0')" class="bg-[#111] border border-[#222] font-bold py-1.5">0</button>
+                        <button onclick="kpBackspace()" class="bg-[#5c2307] text-white font-bold py-1.5 flex items-center justify-center">CLR</button>
+                    </div>
+                    <div class="grid grid-cols-2 gap-0.5 text-[8px] font-sans">
+                        <button onclick="closeKeyboard()" class="bg-[#222] py-1 text-center font-bold text-slate-300">HỦY</button>
+                        <button onclick="kpSubmit()" class="bg-[#03543e] py-1 text-center font-bold text-white">GHI</button>
+                    </div>
+                </div>
+
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Minimal usage helper label outside the screen design -->
+    <div class="text-[10px] text-slate-500 font-sans mt-3 text-center uppercase tracking-widest">
+        DỰ ÁN MÀN HÌNH CÂN BẰNG 8 BÌNH
+    </div>
+
+    <script>
+        // Central simulated state 
+        const state = {
+            currentScreen: 'overview',
+            
+            // Baseline battery values
+            batteries: [
+                { id: 1, voltage: 12.65, temp: 31.5, resistance: 11.4 },
+                { id: 2, voltage: 12.63, temp: 32.2, resistance: 11.8 },
+                { id: 3, voltage: 12.68, temp: 31.1, resistance: 10.9 },
+                { id: 4, voltage: 12.55, temp: 33.0, resistance: 12.5 },
+                { id: 5, voltage: 12.61, temp: 32.0, resistance: 11.2 },
+                { id: 6, voltage: 12.64, temp: 31.8, resistance: 11.0 },
+                { id: 7, voltage: 12.59, temp: 32.4, resistance: 12.1 },
+                { id: 8, voltage: 12.62, temp: 32.9, resistance: 11.6 }
+            ],
+
+            settings: {
+                vp2000: 2.0,   // Dòng tối đa (A)
+                vp2010: 0.05,  // Chênh lệch điện áp (V)
+                vp2020: 55,    // Ngưỡng quá nhiệt (°C)
+                vp2030: 1      // Chế độ (1: AUTO, 0: MANUAL)
+            },
+
+            keyboard: {
+                activeVp: null,
+                buffer: '',
+                label: '',
+                min: 0,
+                max: 100
+            }
+        };
+
+        // Screen Boot
+        window.onload = function() {
+            const params = new URLSearchParams(window.location.search);
+            if (params.get('dwinExport') === '1') {
+                document.body.classList.add('dwin-export-mode');
+            }
+            if (params.get('dwinStatic') === '1') {
+                document.body.classList.add('dwin-static-export');
+            }
+
+            buildStaticCellGrids();
+            updateUI();
+
+            const exportScreen = params.get('screen');
+            if (exportScreen) {
+                switchScreen(exportScreen);
+                updateUI();
+            }
+        };
+
+        // NAVIGATION SWITCHER (Instant, No transitions)
+        function switchScreen(screenName) {
+            closeKeyboard();
+
+            document.querySelectorAll('.screen-content').forEach(s => s.classList.add('hidden'));
+            document.querySelectorAll('[id^="nav-"]').forEach(btn => {
+                btn.className = "w-full hmi-btn";
+            });
+
+            const targetScreen = document.getElementById(`screen-${screenName}`);
+            if (targetScreen) targetScreen.classList.remove('hidden');
+
+            const targetNav = document.getElementById(`nav-${screenName}`);
+            if (targetNav) targetNav.className = "w-full hmi-btn hmi-btn-active";
+
+            state.currentScreen = screenName;
+        }
+
+        // GENERATE FIXED GRID NODES - ALL DATA AND LABELS PERFECTLY CENTERED
+        function buildStaticCellGrids() {
+            // Voltage Grid
+            const volGrid = document.getElementById('vol-static-grid');
+            volGrid.innerHTML = '';
+            state.batteries.forEach(b => {
+                const div = document.createElement('div');
+                div.className = "data-card";
+                div.innerHTML = `
+                    <span class="data-label">BÌNH B${b.id}</span>
+                    <span id="v-val-b${b.id}" class="data-value text-cyan-400">--.--</span>
+                    <span class="data-unit">V</span>
+                `;
+                volGrid.appendChild(div);
+            });
+
+            // Temperature Grid
+            const tempGrid = document.getElementById('temp-static-grid');
+            tempGrid.innerHTML = '';
+            state.batteries.forEach(b => {
+                const div = document.createElement('div');
+                div.className = "data-card";
+                div.innerHTML = `
+                    <span class="data-label">BÌNH B${b.id}</span>
+                    <span id="t-val-b${b.id}" class="data-value text-amber-500">--.-</span>
+                    <span class="data-unit">°C</span>
+                `;
+                tempGrid.appendChild(div);
+            });
+
+            // Internal Resistance Grid
+            const resGrid = document.getElementById('res-static-grid');
+            resGrid.innerHTML = '';
+            state.batteries.forEach(b => {
+                const div = document.createElement('div');
+                div.className = "data-card";
+                div.innerHTML = `
+                    <span class="data-label">BÌNH B${b.id}</span>
+                    <span id="r-val-b${b.id}" class="data-value text-indigo-400">--.-</span>
+                    <span class="data-unit">mΩ</span>
+                `;
+                resGrid.appendChild(div);
+            });
+        }
+
+        function formatBatteryCode(id) {
+            return `${id}`;
+        }
+
+        // UPDATE SCREEN DATA
+        function updateUI() {
+            let maxVolt = -1, minVolt = 999;
+            let maxBatId = 1, minBatId = 1;
+            let maxTemp = -1, maxTempId = 1;
+
+            state.batteries.forEach(b => {
+                if (b.voltage > maxVolt) { maxVolt = b.voltage; maxBatId = b.id; }
+                if (b.voltage < minVolt) { minVolt = b.voltage; minBatId = b.id; }
+                if (b.temp > maxTemp) { maxTemp = b.temp; maxTempId = b.id; }
+            });
+
+            const deltaV = maxVolt - minVolt;
+            const isUnbalanced = deltaV > state.settings.vp2010;
+            const isOverheated = state.batteries.some(b => b.temp >= state.settings.vp2020);
+
+            // 1. Overview Tab Values
+            document.getElementById('ov-deltaV').innerText = deltaV.toFixed(2);
+            document.getElementById('ov-deltaV').className = isUnbalanced 
+                ? "metric-value text-red-500" 
+                : "metric-value text-cyan-400";
+
+            let currentA = 0.0;
+            if (!isOverheated && isUnbalanced && state.settings.vp2030 === 1) {
+                currentA = state.settings.vp2000;
+            }
+            document.getElementById('ov-current').innerText = currentA.toFixed(1);
+            document.getElementById('ov-current').className = currentA > 0 
+                ? "metric-value text-emerald-400" 
+                : "metric-value text-slate-500";
+
+            document.getElementById('ov-max-volt').innerText = maxVolt.toFixed(2);
+            document.getElementById('ov-max-volt-cell').innerText = formatBatteryCode(maxBatId);
+
+            document.getElementById('ov-max-temp').innerText = maxTemp.toFixed(1);
+            document.getElementById('ov-max-temp-cell').innerText = formatBatteryCode(maxTempId);
+            document.getElementById('ov-max-temp').className = maxTemp >= state.settings.vp2020 
+                ? "metric-value text-red-500" 
+                : "metric-value text-rose-500";
+
+            // 3. Voltage Grid Updates (Clean numbers only)
+            state.batteries.forEach(b => {
+                const valNode = document.getElementById(`v-val-b${b.id}`);
+                if (valNode) {
+                    valNode.innerText = b.voltage.toFixed(2);
+                    // High-contrast highlighting on the value text itself if extreme
+                    if (isUnbalanced && b.id === maxBatId) {
+                        valNode.className = "data-value text-red-500";
+                    } else if (isUnbalanced && b.id === minBatId) {
+                        valNode.className = "data-value text-emerald-400";
+                    } else {
+                        valNode.className = "data-value text-cyan-400";
+                    }
+                }
+            });
+
+            // 4. Temp Grid Updates (Clean numbers only)
+            state.batteries.forEach(b => {
+                const valNode = document.getElementById(`t-val-b${b.id}`);
+                if (valNode) {
+                    valNode.innerText = b.temp.toFixed(1);
+                    if (b.temp >= state.settings.vp2020) {
+                        valNode.className = "data-value text-red-500";
+                    } else {
+                        valNode.className = "data-value text-amber-500";
+                    }
+                }
+            });
+
+            // 5. Resistance Grid Updates (Clean numbers only)
+            state.batteries.forEach(b => {
+                const valNode = document.getElementById(`r-val-b${b.id}`);
+                if (valNode) {
+                    valNode.innerText = b.resistance.toFixed(1);
+                    if (b.resistance > 20.0) {
+                        valNode.className = "data-value text-red-500";
+                    } else if (b.resistance > 14.0) {
+                        valNode.className = "data-value text-yellow-500";
+                    } else {
+                        valNode.className = "data-value text-indigo-400";
+                    }
+                }
+            });
+        }
+
+        // STATIC DWIN INTERACTIVE KEYPAD
+        function openKeyboard(vpAddress, fieldLabel, minVal, maxVal) {
+            const kPad = document.getElementById('dwin-keypad');
+            state.keyboard.activeVp = vpAddress;
+            state.keyboard.label = fieldLabel;
+            state.keyboard.min = minVal;
+            state.keyboard.max = maxVal;
+            state.keyboard.buffer = state.settings[`vp${vpAddress}`].toString();
+
+            document.getElementById('kp-title').innerText = `${fieldLabel}:`;
+            document.getElementById('kp-range').innerText = `[${minVal}-${maxVal}]`;
+            document.getElementById('kp-buffer').innerText = state.keyboard.buffer;
+
+            kPad.classList.remove('hidden');
+        }
+
+        function closeKeyboard() {
+            document.getElementById('dwin-keypad').classList.add('hidden');
+            state.keyboard.activeVp = null;
+        }
+
+        function kpPush(char) {
+            if (char === '.' && state.keyboard.buffer.includes('.')) return;
+            if (state.keyboard.buffer === '0' && char !== '.') {
+                state.keyboard.buffer = char;
+            } else {
+                state.keyboard.buffer += char;
+            }
+            document.getElementById('kp-buffer').innerText = state.keyboard.buffer;
+        }
+
+        function kpBackspace() {
+            state.keyboard.buffer = state.keyboard.buffer.slice(0, -1);
+            if (state.keyboard.buffer === '') state.keyboard.buffer = '0';
+            document.getElementById('kp-buffer').innerText = state.keyboard.buffer;
+        }
+
+        function kpSubmit() {
+            let value = parseFloat(state.keyboard.buffer);
+            if (isNaN(value)) value = state.keyboard.min;
+
+            if (value < state.keyboard.min) value = state.keyboard.min;
+            if (value > state.keyboard.max) value = state.keyboard.max;
+
+            state.settings[`vp${state.keyboard.activeVp}`] = value;
+            document.getElementById(`val-vp${state.keyboard.activeVp}`).innerText = value;
+
+            updateUI();
+            closeKeyboard();
+        }
+
+        // Simulation update helper to keep live data updated if keys are pressed
+        window.addEventListener('keydown', function(e) {
+            // Simulated random data change upon keyboard presses for testing
+            if(e.key === 'r' || e.key === 'R') {
+                state.batteries.forEach(b => {
+                    b.voltage = parseFloat((12.2 + Math.random()*0.8).toFixed(2));
+                    b.temp = parseFloat((25 + Math.random()*35).toFixed(1));
+                    b.resistance = parseFloat((9 + Math.random()*15).toFixed(1));
+                });
+                updateUI();
+            }
+        });
+
+        function toggleOperationMode() {
+            state.settings.vp2030 = state.settings.vp2030 === 1 ? 0 : 1;
+            const btn = document.getElementById('val-vp2030');
+            if (state.settings.vp2030 === 1) {
+                btn.className = "setting-value-btn text-cyan-400 uppercase";
+                btn.innerText = "TỰ ĐỘNG";
+            } else {
+                btn.className = "setting-value-btn text-yellow-500 uppercase";
+                btn.innerText = "THỦ CÔNG";
+            }
+            updateUI();
+        }
+    </script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
