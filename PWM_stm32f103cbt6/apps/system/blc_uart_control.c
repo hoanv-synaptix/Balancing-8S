@@ -205,6 +205,47 @@ static void process_dcdc_setup(char *cursor)
     LOGI("DCDC", "SETUP %s accepted\r\n", mode);
 }
 
+static void process_dcdc_open_start(char *cursor)
+{
+    char *duty_text = next_token(&cursor);
+    char *ovp_text = next_token(&cursor);
+    char *ocp_text = next_token(&cursor);
+    uint32_t duty;
+    uint32_t ovp_mv;
+    uint32_t ocp_ma;
+    DCDC_RuntimeConfig_t config;
+
+    if (duty_text == NULL || ovp_text == NULL || ocp_text == NULL ||
+        next_token(&cursor) != NULL || !parse_uint32(duty_text, &duty) ||
+        !parse_uint32(ovp_text, &ovp_mv) ||
+        !parse_uint32(ocp_text, &ocp_ma) ||
+        !DCDC_PowerGetConfig(&config)) {
+        LOGW("DCDC", "invalid OPEN_START arguments; expected "
+             "<DUTY_PERMILLE> <OVP_MV> <OCP_MA>\r\n");
+        return;
+    }
+
+    config.open_loop_duty_permille = (uint16_t)duty;
+    config.overvoltage_limit_mv = (int32_t)ovp_mv;
+    config.overcurrent_limit_ma = (int32_t)ocp_ma;
+
+    if (!DCDC_PowerSetConfig(&config) ||
+        !DCDC_PowerSetMode(DCDC_MODE_OPEN_LOOP)) {
+        LOGW("DCDC", "OPEN_START configuration rejected duty=%lu "
+             "ovp=%lumV ocp=%lumA\r\n",
+             (unsigned long)duty,
+             (unsigned long)ovp_mv,
+             (unsigned long)ocp_ma);
+        return;
+    }
+
+    LOGI("DCDC", "OPEN_START duty=%lu ovp=%lumV ocp=%lumA %s\r\n",
+         (unsigned long)duty,
+         (unsigned long)ovp_mv,
+         (unsigned long)ocp_ma,
+         DCDC_PowerRequestStart() ? "accepted" : "rejected");
+}
+
 static void process_dcdc_calibration(char *cursor)
 {
     char *kind = next_token(&cursor);
@@ -247,11 +288,14 @@ static void print_dcdc_status(void)
     const bool has_current = dcdc_current_get_sample(&current_sample);
     const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
     if (DCDC_PowerGetStatus(&status)) {
-        LOGI("DCDC", "status state=%u mode=%u fault=%u duty=%u "
+        LOGI("DCDC", "status state=%u(%s) mode=%u(%s) fault=%u(%s) duty=%u "
              "iref=%ld\r\n",
              (unsigned)status.state,
+             DCDC_StateToString(status.state),
              (unsigned)status.mode,
+             DCDC_ModeToString(status.mode),
              (unsigned)status.fault,
+             DCDC_FaultToString(status.fault),
              (unsigned)status.duty_permille,
              (long)status.current_reference_ma);
         LOGI("DCDC", "voltage valid=%u raw=%u mv=%lu seq=%lu age_ms=%lu\r\n",
@@ -276,6 +320,12 @@ static void print_dcdc_status(void)
              (unsigned long)ADC1->SMPR2,
              (unsigned long)ADC1->CR1,
              (unsigned long)ADC1->CR2);
+        LOGI("DCDC", "adc2_sqr3=%lu adc2_smpr2=0x%08lx "
+             "adc2_cr1=0x%08lx adc2_cr2=0x%08lx\r\n",
+             (unsigned long)ADC2->SQR3,
+             (unsigned long)ADC2->SMPR2,
+             (unsigned long)ADC2->CR1,
+             (unsigned long)ADC2->CR2);
         LOGI("DCDC", "current valid=%u raw=%d ma=%ld seq=%lu age_ms=%lu\r\n",
              (unsigned)has_current,
              has_current ? (int)current_sample.raw : 0,
@@ -284,6 +334,11 @@ static void print_dcdc_status(void)
              has_current ? (unsigned long)
                  ((HAL_GetTick() * 1000UL -
                  current_sample.timestamp_us) / 1000UL) : 0UL);
+        LOGI("DCDC", "adc pa7_pin=%lumV raw_pa7=%u/4095\r\n",
+             has_current ? (unsigned long)(((uint64_t)adc_get_vdd_uv() *
+                 (uint16_t)current_sample.raw) /
+                 DCDC_ADC_RESOLUTION_COUNTS / 1000ULL) : 0UL,
+             has_current ? (unsigned)current_sample.raw : 0U);
         if (dcdc_voltage_get_diagnostics(&adc_diagnostics)) {
             LOGI("DCDC", "adc cb=%lu ht=%lu dma_err=%lu adc_err=%lu "
                  "last_cb_ms=%lu last_dma_isr=0x%08lx last_adc=0x%08lx\r\n",
@@ -318,6 +373,10 @@ static void process_dcdc_command(char *line)
         process_dcdc_calibration(cursor);
         return;
     }
+    if (name != NULL && strcmp(name, "OPEN_START") == 0) {
+        process_dcdc_open_start(cursor);
+        return;
+    }
     value = next_token(&cursor);
     if (name == NULL) {
         LOGW("DCDC", "invalid command\r\n");
@@ -339,6 +398,7 @@ static void process_dcdc_command(char *line)
         LOGI("DCDC", "SETUP CC <VSET> <IMAX> <ISET> <OVP> <OCP> "
              "<KP_I> <KI_I>; SETUP CC_CV <VSET> <IMAX> <OVP> <OCP> "
              "<KP_I> <KI_I> <KP_V> <KI_V>; "
+             "OPEN_START <DUTY_PERMILLE> <OVP_MV> <OCP_MA>; "
              "CAL CURRENT <OFFSET_RAW> <GAIN_NUM> <GAIN_DEN>; "
              "START/STOP/STATUS/DEFAULT\r\n");
     } else if (strcmp(name, "STATUS") == 0) {

@@ -10,6 +10,7 @@
 #include "logger.h"
 
 extern ADC_HandleTypeDef hadc1;
+extern ADC_HandleTypeDef hadc2;
 extern DMA_HandleTypeDef hdma_adc1;
 extern TIM_HandleTypeDef htim3;
 
@@ -34,6 +35,7 @@ volatile uint32_t g_dcdc_last_callback_ms = 0U;
 static void dcdc_voltage_configure_adc(void)
 {
     hadc1.Init.ExternalTrigConv = ADC_EXTERNALTRIGCONV_T3_TRGO;
+    hadc2.Init.ExternalTrigConv = ADC_SOFTWARE_START;
 
     ADC1->CR2 = (ADC1->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG)) |
                 (DCDC_ADC1_EXTSEL_TIM3_TRGO << 17) |
@@ -50,10 +52,19 @@ static void dcdc_voltage_configure_adc(void)
     ADC2->SQR3 = DCDC_CURRENT_ADC_CHANNEL;
     ADC2->SMPR2 &= ~(7U << (DCDC_CURRENT_ADC_CHANNEL * 3U));
     ADC2->SMPR2 |= (6U << (DCDC_CURRENT_ADC_CHANNEL * 3U));
+    ADC2->CR2 = (ADC2->CR2 & ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG)) |
+                ADC_SOFTWARE_START;
 
     /* Set Dual Mode directly without calling HAL_ADCEx_MultiModeConfigChannel
      * which fails if ADON is already set. */
     ADC1->CR1 = (ADC1->CR1 & ~ADC_CR1_DUALMOD) | ADC_DUALMODE_REGSIMULT;
+}
+
+static bool dcdc_voltage_adc2_ready(void)
+{
+    return (ADC2->SQR3 & ADC_SQR3_SQ1) == DCDC_CURRENT_ADC_CHANNEL &&
+           (ADC2->CR2 & ADC_CR2_ADON) != 0U &&
+           (ADC2->CR2 & ADC_CR2_EXTTRIG) != 0U;
 }
 
 /** @brief Restore ADC1 software-trigger configuration for BLC ownership. */
@@ -87,7 +98,8 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 
     const uint32_t packed_sample = s_voltage_buffer[0];
     const uint16_t raw_v = (uint16_t)(packed_sample & 0x0FFFU);
-    const uint16_t current_raw = (uint16_t)((packed_sample >> 16) & 0x0FFFU);
+    const uint16_t current_raw =
+        (uint16_t)((packed_sample >> 16) & 0x0FFFU);
 
     g_dcdc_adc_callback_count++;
     g_dcdc_last_callback_ms = HAL_GetTick();
@@ -109,6 +121,9 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 
     s_sequence++;
     s_timestamp_us = (uint32_t)(HAL_GetTick() * 1000UL);
+    /* In STM32F1 regular simultaneous dual mode, ADC1 DMA receives the
+     * packed ADC1/ADC2 result: ADC1 is in the low half-word and ADC2 (PA7)
+     * is in the high half-word.  ADC2->DR is not the synchronized DMA pair. */
     dcdc_current_publish_raw(current_raw, s_timestamp_us);
     DCDC_PowerControlTick(s_timestamp_us);
 }
@@ -136,7 +151,7 @@ void dcdc_voltage_record_dma_irq(uint32_t dma_isr)
 }
 
 /** @brief Configure PA6 acquisition without starting the DCDC plant. */
-void dcdc_voltage_init(void)
+bool dcdc_voltage_init(void)
 {
     HAL_TIM_Base_Stop(&htim3);
 
@@ -149,7 +164,7 @@ void dcdc_voltage_init(void)
     htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
     if (HAL_TIM_Base_Init(&htim3) != HAL_OK) {
         s_configured = false;
-        return;
+        return false;
     }
 
     TIM_MasterConfigTypeDef master_config = {0};
@@ -158,7 +173,7 @@ void dcdc_voltage_init(void)
     if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &master_config) !=
         HAL_OK) {
         s_configured = false;
-        return;
+        return false;
     }
 
     dcdc_voltage_configure_adc();
@@ -173,7 +188,7 @@ void dcdc_voltage_init(void)
     hdma_adc1.Init.Priority = DMA_PRIORITY_HIGH;
     if (HAL_DMA_Init(&hdma_adc1) != HAL_OK) {
         s_configured = false;
-        return;
+        return false;
     }
     __HAL_LINKDMA(&hadc1, DMA_Handle, hdma_adc1);
 
@@ -198,16 +213,40 @@ void dcdc_voltage_init(void)
     g_dcdc_last_callback_ms = 0U;
     s_running = false;
     s_configured = true;
+    return true;
 }
 
-/** @brief Start TIM3-triggered ADC1 acquisition for PA6. */
-void dcdc_voltage_start(void)
+/** @brief Start synchronized TIM3-triggered ADC1/ADC2 acquisition. */
+bool dcdc_voltage_start(void)
 {
     /* PLECS measurement block: enable the Vout feedback acquisition path. */
-    if (!s_configured || s_running) {
-        return;
+    if (!s_configured) {
+        return false;
     }
+    if (s_running) {
+        return true;
+    }
+
     dcdc_voltage_configure_adc();
+
+    /* In STM32F1 dual regular-simultaneous mode, the slave must be enabled
+     * with software trigger selected and EXTTRIG armed before the master
+     * starts DMA. HAL_ADC_Start() recognizes ADC2 as the multimode slave: it
+     * enables/arms ADC2 without launching an independent conversion. */
+    if (HAL_ADC_Start(&hadc2) != HAL_OK || !dcdc_voltage_adc2_ready()) {
+        LOGE("DCDC", "ADC2 start failed sqr3=%lu cr1=0x%08lx cr2=0x%08lx\r\n",
+             (unsigned long)ADC2->SQR3,
+             (unsigned long)ADC2->CR1,
+             (unsigned long)ADC2->CR2);
+        (void)HAL_ADC_Stop(&hadc2);
+        return false;
+    }
+
+    g_bms.adc_dcdc_voltage = 0U;
+    s_sequence = 0U;
+    s_v_filter_sum = 0U;
+    s_v_filter_idx = 0U;
+    s_v_filter_init = false;
     dcdc_current_start();
     /* Align the ISR timestamp with the application HAL millisecond clock;
      * subsequent samples advance by the fixed 12.5 us control period. */
@@ -217,15 +256,22 @@ void dcdc_voltage_start(void)
                                      s_voltage_buffer,
                                      DCDC_VOLTAGE_DMA_SAMPLE_COUNT) !=
         HAL_OK) {
+        LOGE("DCDC", "dual ADC DMA start failed state=0x%08lx error=0x%08lx\r\n",
+             (unsigned long)hadc1.State,
+             (unsigned long)hadc1.ErrorCode);
         dcdc_current_stop();
-        return;
+        (void)HAL_ADC_Stop(&hadc2);
+        return false;
     }
     if (HAL_TIM_Base_Start(&htim3) != HAL_OK) {
+        LOGE("DCDC", "TIM3 ADC trigger start failed\r\n");
         (void)HAL_ADCEx_MultiModeStop_DMA(&hadc1);
+        (void)HAL_ADC_Stop(&hadc2);
         dcdc_current_stop();
-        return;
+        return false;
     }
     s_running = true;
+    return true;
 }
 
 /** @brief Stop PA6 acquisition before ADC1 is handed to BLC. */
@@ -237,6 +283,9 @@ void dcdc_voltage_stop(void)
         return;
     }
     (void)HAL_ADCEx_MultiModeStop_DMA(&hadc1);
+    /* MultiModeStop uses an internal temporary slave handle. Reset the real
+     * hadc2 state as well so the next start does not inherit REG_BUSY. */
+    (void)HAL_ADC_Stop(&hadc2);
     dcdc_current_stop();
     (void)HAL_TIM_Base_Stop(&htim3);
     s_running = false;
@@ -248,7 +297,11 @@ bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample)
 {
     /* Output of the PLECS Vout sensor block, already converted to mV and
      * tagged with sequence/timestamp for stale-sample protection. */
-    if (sample == NULL || s_sequence == 0U) {
+    if (sample == NULL) {
+        return false;
+    }
+    *sample = (DCDC_VoltageSample_t){0};
+    if (!s_running || s_sequence == 0U) {
         return false;
     }
     sample->raw = g_bms.adc_dcdc_voltage;
@@ -262,7 +315,7 @@ bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample)
 
 uint16_t dcdc_voltage_get_raw_fast(void)
 {
-    return g_bms.adc_dcdc_voltage;
+    return s_running ? g_bms.adc_dcdc_voltage : 0U;
 }
 
 bool dcdc_voltage_get_diagnostics(DCDC_AdcDiagnostics_t *diagnostics)

@@ -42,14 +42,14 @@ extern volatile bool g_dcdc_adc_error;
  * performs blocking single-channel reads, then resumes.
  */
 
-/* Init: configure TIM3 TRGO, circular DMA, start monitoring. */
-void dcdc_voltage_init(void);
+/* Init: configure TIM3 TRGO and circular DMA without enabling conversion. */
+bool dcdc_voltage_init(void);
 
 /* Stop monitoring (used during cell scan / OTA flash etc.). */
 void dcdc_voltage_stop(void);
 
-/* Resume monitoring after stop. */
-void dcdc_voltage_start(void);
+/* Resume synchronized ADC1/ADC2 monitoring after stop. */
+bool dcdc_voltage_start(void);
 bool dcdc_voltage_get_sample(DCDC_VoltageSample_t *sample);
 uint16_t dcdc_voltage_get_raw_fast(void);
 bool dcdc_voltage_get_diagnostics(DCDC_AdcDiagnostics_t *diagnostics);

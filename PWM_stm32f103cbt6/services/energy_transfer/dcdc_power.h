@@ -49,6 +49,10 @@ typedef struct
     uint32_t state_timestamp_ms;
 } DCDC_PowerStatus_t;
 
+const char *DCDC_StateToString(DCDC_State_t state);
+const char *DCDC_ModeToString(DCDC_PowerMode_t mode);
+const char *DCDC_FaultToString(DCDC_Fault_t fault);
+
 /** @brief Initialize DCDC state machine with PWM output disabled. */
 bool DCDC_PowerInit(void);
 

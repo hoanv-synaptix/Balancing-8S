@@ -181,8 +181,8 @@ void MX_ADC1_Init(void) {
 }
 
 void MX_ADC2_Init(void) {
-    /* ADC2: PA7 (ADC2_IN1) — DCDC current sense.
-     * STM32F103 ADC2 has no DMA — software-triggered. */
+    /* ADC2: PA7 (ADC2_IN7) — DCDC current sense.
+     * ADC2 is the slave of ADC1 in regular-simultaneous DCDC sampling. */
     __HAL_RCC_ADC2_CLK_ENABLE();
 
     hadc2.Instance = ADC2;
@@ -194,7 +194,7 @@ void MX_ADC2_Init(void) {
     if (HAL_ADC_Init(&hadc2) != HAL_OK) { while (1); }
 
     ADC_ChannelConfTypeDef sConfig2 = {0};
-    sConfig2.Channel = ADC_CHANNEL_1;  /* PA7 = ADC2_IN1 */
+    sConfig2.Channel = ADC_CHANNEL_7;  /* PA7 = ADC2_IN7 */
     sConfig2.Rank = 1;
     sConfig2.SamplingTime = ADC_SAMPLETIME_13CYCLES_5;
     if (HAL_ADC_ConfigChannel(&hadc2, &sConfig2) != HAL_OK) { while (1); }

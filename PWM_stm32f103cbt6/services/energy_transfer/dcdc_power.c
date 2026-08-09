@@ -19,6 +19,48 @@ static uint8_t s_fast_tick_divider;
 static volatile bool s_fast_fault_pending;
 static volatile DCDC_Fault_t s_fast_fault;
 
+const char *DCDC_StateToString(DCDC_State_t state)
+{
+    switch (state) {
+    case DCDC_STATE_IDLE:            return "IDLE";
+    case DCDC_STATE_OFFSET_CAL:     return "OFFSET_CAL";
+    case DCDC_STATE_OPEN_LOOP:      return "OPEN_LOOP";
+    case DCDC_STATE_CC_START:       return "CC_START";
+    case DCDC_STATE_CC_RUN:         return "CC_RUN";
+    case DCDC_STATE_CV_RUN:         return "CV_RUN";
+    case DCDC_STATE_STOPPING:       return "STOPPING";
+    case DCDC_STATE_MEASUREMENT_GAP:return "MEASUREMENT_GAP";
+    case DCDC_STATE_FAULT:          return "FAULT";
+    default:                        return "UNKNOWN";
+    }
+}
+
+const char *DCDC_ModeToString(DCDC_PowerMode_t mode)
+{
+    switch (mode) {
+    case DCDC_MODE_OPEN_LOOP: return "OPEN_LOOP";
+    case DCDC_MODE_CC:        return "CC";
+    case DCDC_MODE_CC_CV:     return "CC_CV";
+    default:                  return "UNKNOWN";
+    }
+}
+
+const char *DCDC_FaultToString(DCDC_Fault_t fault)
+{
+    switch (fault) {
+    case DCDC_FAULT_NONE:              return "NONE";
+    case DCDC_FAULT_CONFIG:            return "CONFIG";
+    case DCDC_FAULT_ADC:               return "ADC";
+    case DCDC_FAULT_OVERVOLTAGE:       return "OVERVOLTAGE";
+    case DCDC_FAULT_OVERCURRENT:       return "OVERCURRENT";
+    case DCDC_FAULT_STARTUP_TIMEOUT:   return "STARTUP_TIMEOUT";
+    case DCDC_FAULT_STOP_TIMEOUT:      return "STOP_TIMEOUT";
+    case DCDC_FAULT_PWM:               return "PWM";
+    case DCDC_FAULT_EXTERNAL_INTERLOCK:return "EXTERNAL_INTERLOCK";
+    default:                           return "UNKNOWN";
+    }
+}
+
 static uint32_t dcdc_sample_age_us(uint32_t now_us, uint32_t timestamp_us)
 {
     /* ADC callback and main loop are concurrent.  A sample may be published
@@ -58,7 +100,11 @@ bool DCDC_PowerInit(void)
     s_fast_fault_pending = false;
     s_fast_fault = DCDC_FAULT_NONE;
 
-    dcdc_voltage_init();
+    if (!dcdc_voltage_init()) {
+        s_status.fault = DCDC_FAULT_ADC;
+        s_status.state = DCDC_STATE_FAULT;
+        return false;
+    }
     if (!DCDC_ControllerInit(&s_config)) {
         s_status.fault = DCDC_FAULT_CONFIG;
         s_status.state = DCDC_STATE_FAULT;
@@ -114,10 +160,8 @@ bool DCDC_PowerRequestStart(void)
     /* PLECS enable/start command.  Hardware feedback and calibration must be
      * valid before the plant is allowed to receive PWM. */
     if (s_status.state != DCDC_STATE_IDLE ||
-        s_config.current_max_ma <= 0 ||
         s_config.overcurrent_limit_ma <= 0 ||
         s_config.overvoltage_limit_mv <= 0 ||
-        s_config.voltage_setpoint_mv <= 0 ||
         !dcdc_current_is_calibrated() ||
         !adc_is_vdda_valid()) {
         LOGW("DCDC", "start rejected VDDA valid=%u vdda=%lumV "
@@ -127,9 +171,21 @@ bool DCDC_PowerRequestStart(void)
              (unsigned long)adc_get_vrefint_raw());
         return false;
     }
+    if (s_status.mode != DCDC_MODE_OPEN_LOOP &&
+        (s_config.current_max_ma <= 0 ||
+         s_config.voltage_setpoint_mv <= 0)) {
+        LOGW("DCDC", "start rejected control setpoints Vset=%ld "
+             "Imax=%ld\r\n",
+             (long)s_config.voltage_setpoint_mv,
+             (long)s_config.current_max_ma);
+        return false;
+    }
 
     DCDC_ControllerReset();
-    dcdc_voltage_start();
+    if (!dcdc_voltage_start()) {
+        dcdc_power_fault(DCDC_FAULT_ADC, HAL_GetTick());
+        return false;
+    }
     if (phase_pwm_set_duty_permille(DCDC_DUTY_MIN_PERMILLE) != PWM_OK ||
         phase_pwm_start() != PWM_OK) {
         dcdc_power_fault(DCDC_FAULT_PWM, HAL_GetTick());

@@ -49,6 +49,9 @@ void dcdc_current_start(void)
 
     /* ADC2 is the slave in ADC1/ADC2 regular-simultaneous mode.  ADC1 DMA
      * publishes both PA6 and PA7 values from the same timer trigger. */
+    g_bms.adc_dcdc_current = 0;
+    s_sequence = 0U;
+    s_timestamp_us = 0U;
     s_running = true;
 }
 
@@ -84,7 +87,11 @@ bool dcdc_current_get_sample(DCDC_CurrentSample_t *sample)
 {
     /* Output of the PLECS current feedback sensor, after offset/gain
      * calibration and before the inner current PI. */
-    if (sample == NULL || s_sequence == 0U) {
+    if (sample == NULL) {
+        return false;
+    }
+    *sample = (DCDC_CurrentSample_t){0};
+    if (!s_running || s_sequence == 0U) {
         return false;
     }
     sample->raw = g_bms.adc_dcdc_current;
@@ -110,7 +117,7 @@ bool dcdc_current_set_calibration(const DCDC_AdcCalibration_t *calibration)
 
 uint16_t dcdc_current_get_raw_fast(void)
 {
-    return (uint16_t)g_bms.adc_dcdc_current;
+    return s_running ? (uint16_t)g_bms.adc_dcdc_current : 0U;
 }
 
 int32_t dcdc_current_raw_to_ma_fast(uint16_t raw)
