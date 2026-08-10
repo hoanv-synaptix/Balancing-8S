@@ -1,8 +1,8 @@
 /*
  * dcdc_current.h — DCDC current (ADC2) sampling.
  *
- * Architecture: ADC1/ADC2 regular-simultaneous mode, triggered by TIM3 TRGO
- * at 80 kHz. ADC1 DMA publishes the packed PA6/PA7 sample pair.
+ * Architecture: ADC1/ADC2 regular-simultaneous mode, PWM-synchronized by
+ * TIM1 -> TIM3 TRGO at 10 kHz. ADC1 DMA publishes the packed sample pair.
  *
  * Hardware: STM32F103 ADC2 has a dedicated DMA channel (DMA1 Channel 2).
  * Sample time: 55.5 cycles ≈ 4.6μs (spec = 5μs).
@@ -35,6 +35,7 @@ bool dcdc_current_process(void);
 void dcdc_current_publish_raw(uint16_t raw, uint32_t timestamp_us);
 uint16_t dcdc_current_get_raw_fast(void);
 int32_t dcdc_current_raw_to_ma_fast(uint16_t raw);
+int32_t dcdc_current_get_measurable_max_ma(void);
 bool dcdc_current_get_sample(DCDC_CurrentSample_t *sample);
 bool dcdc_current_set_calibration(const DCDC_AdcCalibration_t *calibration);
 bool dcdc_current_is_calibrated(void);

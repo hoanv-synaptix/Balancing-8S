@@ -102,6 +102,11 @@ static pwm_status_t phase_pwm_apply_internal(TIM_HandleTypeDef *htim,
     __HAL_TIM_ENABLE_OCxPRELOAD(htim, TIM_CHANNEL_4);
     __HAL_TIM_SET_PRESCALER(htim, config.prescaler);
     __HAL_TIM_SET_AUTORELOAD(htim, config.arr);
+    /* TIM1 update/TRGO is the 10 kHz timing root for DCDC feedback. In
+     * center-aligned mode there are two counter end-points per PWM period. */
+    htim->Instance->RCR = DCDC_TIM1_REPETITION_COUNTER;
+    htim->Instance->CR2 = (htim->Instance->CR2 & ~TIM_CR2_MMS) |
+                          TIM_TRGO_UPDATE;
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_1, config.ccr_ch1);
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_3, config.arr / 2U);
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_4, config.ccr_ch4);

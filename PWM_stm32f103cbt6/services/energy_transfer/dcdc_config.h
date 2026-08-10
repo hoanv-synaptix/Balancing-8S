@@ -7,7 +7,36 @@
  * names instead of embedding hardware values in control logic. */
 #define DCDC_PWM_FREQUENCY_HZ             160000UL
 #define DCDC_DUTY_MIN_PERMILLE            0U
-#define DCDC_DUTY_MAX_PERMILLE            450U
+#define DCDC_DUTY_MAX_PERMILLE            200U
+
+/* Canonical closed-loop timing. TIM1 is center aligned, therefore it has two
+ * counter end-points per PWM period. The repetition counter divides those
+ * end-points down to one 10 kHz control/update event. */
+#define DCDC_ADC_SAMPLE_FREQUENCY_HZ      10000UL
+#define DCDC_CONTROL_LOOP_FREQUENCY_HZ    DCDC_ADC_SAMPLE_FREQUENCY_HZ
+#define DCDC_CONTROL_LOOP_PERIOD_NS       100000UL
+#define DCDC_CONTROL_LOOP_PERIOD_US       100UL
+#define DCDC_VOLTAGE_LOOP_FREQUENCY_HZ    500UL
+#define DCDC_VOLTAGE_TICK_DIVIDER         20U
+#define DCDC_VOLTAGE_LOOP_PERIOD_US       2000UL
+#define DCDC_TIM1_REPETITION_COUNTER      31U
+/* Sample halfway between consecutive TIM1 counter end-points. */
+#define DCDC_ADC_SAMPLE_PHASE_PERMILLE    500U
+
+#if ((DCDC_PWM_FREQUENCY_HZ % DCDC_ADC_SAMPLE_FREQUENCY_HZ) != 0U)
+#error "DCDC PWM frequency must be an integer multiple of ADC frequency"
+#endif
+#if ((DCDC_ADC_SAMPLE_FREQUENCY_HZ % DCDC_VOLTAGE_LOOP_FREQUENCY_HZ) != 0U)
+#error "DCDC ADC frequency must be an integer multiple of CV frequency"
+#endif
+#if (DCDC_VOLTAGE_TICK_DIVIDER != \
+     (DCDC_ADC_SAMPLE_FREQUENCY_HZ / DCDC_VOLTAGE_LOOP_FREQUENCY_HZ))
+#error "DCDC CV divider does not match configured loop frequencies"
+#endif
+#if (DCDC_TIM1_REPETITION_COUNTER != \
+     ((2U * DCDC_PWM_FREQUENCY_HZ / DCDC_ADC_SAMPLE_FREQUENCY_HZ) - 1U))
+#error "DCDC TIM1 repetition counter does not produce the ADC frequency"
+#endif
 
 #define DCDC_ADC_RESOLUTION_COUNTS       4095UL
 #define DCDC_ADC_VREFINT_NOMINAL_UV      1200000UL
@@ -23,11 +52,7 @@
 #define DCDC_CELL_ADC_CHANNEL            8U  /* ADC1_IN8 / PB0 */
 #define DCDC_ADC1_EXTSEL_TIM3_TRGO       4U  /* STM32F1 ADC EXTSEL[2:0] */
 #define DCDC_ADC1_EXTSEL_TIM1_CC3        ADC_EXTERNALTRIGCONV_T1_CC3
-#define DCDC_ADC_SAMPLE_FREQUENCY_HZ     10000UL
 #define DCDC_OVERSAMPLING_RATIO          1U
-#define DCDC_CONTROL_LOOP_FREQUENCY_HZ   20000UL
-#define DCDC_CONTROL_LOOP_PERIOD_NS      50000UL
-#define DCDC_CONTROL_LOOP_PERIOD_US      50UL
 
 #define DCDC_VOLTAGE_DIVIDER_TOP_OHM     150000UL
 #define DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM  10000UL
@@ -43,9 +68,6 @@
 #define DCDC_PA7_CURRENT_CORRECTION_NUM   1L
 #define DCDC_PA7_CURRENT_CORRECTION_DEN   1L
 
-#define DCDC_CURRENT_LOOP_PERIOD_US      1000UL
-#define DCDC_VOLTAGE_LOOP_PERIOD_US      1000UL
-#define DCDC_VOLTAGE_TICK_DIVIDER        20U
 #define DCDC_ADC_STALE_TIMEOUT_US        20000UL
 #define DCDC_SUPERVISOR_PERIOD_MS        1UL
 #define DCDC_CURRENT_ADC_TIMEOUT_MS      1U
@@ -75,6 +97,9 @@
 /* Gain scale used by the integer PI controller. */
 #define DCDC_PI_GAIN_SCALE               1000L
 #define DCDC_PI_TIME_SCALE_US            1000000L
+#define DCDC_PI_GAIN_MAX                 20000L
+#define DCDC_OVP_DEBOUNCE_SAMPLES        2U
+#define DCDC_CURRENT_CAL_GAIN_MAX        100000L
 
 /*
  * Initial PI values translated from Pack2Cell_Push_Pull.plecs:
@@ -159,6 +184,10 @@ uint32_t DCDC_ConvertPa6ToVoutMv(uint16_t raw, uint32_t vdda_uv);
 int32_t DCDC_ConvertPa7ToCurrentMa(uint16_t raw,
                                    uint32_t vdda_uv,
                                    const DCDC_AdcCalibration_t *calibration);
+
+/** @brief Build the Q16 raw-to-mA scale used by the fast CC/OCP path. */
+int32_t DCDC_CalculatePa7MaPerRawQ16(
+    uint32_t vdda_uv, const DCDC_AdcCalibration_t *calibration);
 
 /**
  * @brief Convert the selected PB0 BLC measurement to cell voltage.

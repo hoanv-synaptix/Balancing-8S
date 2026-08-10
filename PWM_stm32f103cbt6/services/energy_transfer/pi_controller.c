@@ -39,7 +39,8 @@ void PI_Reset(PI_Controller_t *pi)
 
 /** @brief Execute one fixed-point PI update with conditional anti-windup. */
 static int32_t pi_update_ns(PI_Controller_t *pi, int32_t error,
-                            uint32_t dt_ns)
+                            uint32_t dt_ns, int32_t output_min,
+                            int32_t output_max)
 {
     /* Generic fixed-point PI step.
      *
@@ -49,8 +50,22 @@ static int32_t pi_update_ns(PI_Controller_t *pi, int32_t error,
      * saturation.  This is the common anti-windup implementation used by
      * both the DCDC current loop and voltage loop.
      */
-    if (pi == NULL || dt_ns == 0U) {
+    if (pi == NULL || dt_ns == 0U || output_min > output_max) {
         return 0;
+    }
+
+    if (output_min < pi->output_min) {
+        output_min = pi->output_min;
+    } else if (output_min > pi->output_max) {
+        output_min = pi->output_max;
+    }
+    if (output_max > pi->output_max) {
+        output_max = pi->output_max;
+    } else if (output_max < pi->output_min) {
+        output_max = pi->output_min;
+    }
+    if (output_min > output_max) {
+        return output_min;
     }
 
     const int64_t proportional = ((int64_t)pi->kp * error) /
@@ -66,14 +81,12 @@ static int32_t pi_update_ns(PI_Controller_t *pi, int32_t error,
         proportional + candidate_integrator,
         INT32_MIN,
         INT32_MAX);
-    const int32_t output = pi_clamp(unclamped,
-                                    pi->output_min,
-                                    pi->output_max);
+    const int32_t output = pi_clamp(unclamped, output_min, output_max);
 
     /* Conditional integration prevents the integrator from pushing farther
      * into an active output limit. */
-    const bool driving_high = (unclamped > pi->output_max && error > 0);
-    const bool driving_low = (unclamped < pi->output_min && error < 0);
+    const bool driving_high = (unclamped > output_max && error > 0);
+    const bool driving_low = (unclamped < output_min && error < 0);
     if (!driving_high && !driving_low) {
         pi->integrator = candidate_integrator;
     }
@@ -83,12 +96,27 @@ static int32_t pi_update_ns(PI_Controller_t *pi, int32_t error,
 
 int32_t PI_Update(PI_Controller_t *pi, int32_t error, uint32_t dt_us)
 {
-    return pi_update_ns(pi, error, dt_us * 1000UL);
+    if (pi == NULL) {
+        return 0;
+    }
+    return pi_update_ns(pi, error, dt_us * 1000UL,
+                        pi->output_min, pi->output_max);
+}
+
+int32_t PI_UpdateLimited(PI_Controller_t *pi, int32_t error, uint32_t dt_us,
+                         int32_t output_min, int32_t output_max)
+{
+    return pi_update_ns(pi, error, dt_us * 1000UL,
+                        output_min, output_max);
 }
 
 int32_t PI_UpdateNs(PI_Controller_t *pi, int32_t error, uint32_t dt_ns)
 {
-    return pi_update_ns(pi, error, dt_ns);
+    if (pi == NULL) {
+        return 0;
+    }
+    return pi_update_ns(pi, error, dt_ns,
+                        pi->output_min, pi->output_max);
 }
 
 void PI_PrepareFast(PI_Controller_t *pi, uint32_t dt_ns)
@@ -129,12 +157,15 @@ int32_t PI_UpdateFast(PI_Controller_t *pi, int32_t error)
     const bool driving_high = (unclamped_q32 >
                                (int64_t)pi->output_max * 4294967296LL && error > 0);
     const bool driving_low = (unclamped_q32 <
-                              (int64_t)pi->output_min * 4294967296LL && error < 0);
+                               (int64_t)pi->output_min * 4294967296LL && error < 0);
     if (!driving_high && !driving_low) {
         pi->fast_integrator_q32 = candidate_integrator_q32;
         pi->integrator = (int32_t)(candidate_integrator_q32 >> 32);
     }
-    pi->saturated = (output * 4294967296LL != unclamped_q32) ? 1U : 0U;
+    pi->saturated = (unclamped_q32 <
+                     (int64_t)pi->output_min * 4294967296LL ||
+                     unclamped_q32 >
+                     (int64_t)pi->output_max * 4294967296LL) ? 1U : 0U;
     return (int32_t)output;
 }
 

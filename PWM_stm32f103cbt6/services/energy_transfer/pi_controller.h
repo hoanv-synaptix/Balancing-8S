@@ -47,6 +47,10 @@ void PI_Reset(PI_Controller_t *pi);
  */
 int32_t PI_Update(PI_Controller_t *pi, int32_t error, uint32_t dt_us);
 
+/** @brief Update PI with a caller-supplied output window and anti-windup. */
+int32_t PI_UpdateLimited(PI_Controller_t *pi, int32_t error, uint32_t dt_us,
+                         int32_t output_min, int32_t output_max);
+
 /** @brief Execute one PI update with nanosecond timing precision. */
 int32_t PI_UpdateNs(PI_Controller_t *pi, int32_t error, uint32_t dt_ns);
 

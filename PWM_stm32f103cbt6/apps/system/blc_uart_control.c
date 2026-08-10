@@ -1,7 +1,6 @@
 #include "blc_uart_control.h"
 
 #include "blc_control.h"
-#include "adc.h"
 #include "dcdc_current.h"
 #include "dcdc_power.h"
 #include "dcdc_voltage.h"
@@ -9,6 +8,7 @@
 #include "usart.h"
 
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -17,6 +17,9 @@
 #define DCDC_SETUP_CC_VALUE_COUNT 7U
 #define DCDC_SETUP_CC_CV_VALUE_COUNT 8U
 #define DCDC_SETUP_VALUE_CAPACITY 9U
+#define DCDC_TRACE_DEFAULT_RATE_HZ 20U
+#define DCDC_TRACE_MIN_RATE_HZ 1U
+#define DCDC_TRACE_MAX_RATE_HZ 50U
 
 static uint8_t s_command[UART_COMMAND_MAX_LENGTH];
 static uint8_t s_command_length;
@@ -107,7 +110,12 @@ static bool update_dcdc_config(const char *name, const char *value)
     }
 
     if (strcmp(name, "DUTY_PERMILLE") == 0) {
+        if (parsed > UINT16_MAX) {
+            return false;
+        }
         config.open_loop_duty_permille = (uint16_t)parsed;
+    } else if (parsed > INT32_MAX) {
+        return false;
     } else if (strcmp(name, "ISET_MA") == 0) {
         config.current_setpoint_ma = (int32_t)parsed;
     } else if (strcmp(name, "VSET_MV") == 0) {
@@ -157,6 +165,10 @@ static void process_dcdc_setup(char *cursor)
            value_count < DCDC_SETUP_VALUE_CAPACITY) {
         if (!parse_uint32(token, &value[value_count])) {
             LOGW("DCDC", "invalid SETUP value=%s\r\n", token);
+            return;
+        }
+        if (value[value_count] > INT32_MAX) {
+            LOGW("DCDC", "SETUP value exceeds signed range=%s\r\n", token);
             return;
         }
         value_count++;
@@ -219,6 +231,7 @@ static void process_dcdc_open_start(char *cursor)
         next_token(&cursor) != NULL || !parse_uint32(duty_text, &duty) ||
         !parse_uint32(ovp_text, &ovp_mv) ||
         !parse_uint32(ocp_text, &ocp_ma) ||
+        duty > UINT16_MAX || ovp_mv > INT32_MAX || ocp_ma > INT32_MAX ||
         !DCDC_PowerGetConfig(&config)) {
         LOGW("DCDC", "invalid OPEN_START arguments; expected "
              "<DUTY_PERMILLE> <OVP_MV> <OCP_MA>\r\n");
@@ -261,7 +274,10 @@ static void process_dcdc_calibration(char *cursor)
         gain_den_text == NULL || next_token(&cursor) != NULL ||
         !parse_uint32(offset_text, &offset_raw) ||
         !parse_uint32(gain_num_text, &gain_num) ||
-        !parse_uint32(gain_den_text, &gain_den) || gain_den == 0U) {
+        !parse_uint32(gain_den_text, &gain_den) || gain_num == 0U ||
+        gain_den == 0U || offset_raw >= DCDC_ADC_RESOLUTION_COUNTS ||
+        gain_num > DCDC_CURRENT_CAL_GAIN_MAX ||
+        gain_den > DCDC_CURRENT_CAL_GAIN_MAX) {
         LOGW("DCDC", "invalid CAL CURRENT command\r\n");
         return;
     }
@@ -278,6 +294,116 @@ static void process_dcdc_calibration(char *cursor)
 
 static bool s_periodic_status_enabled = false;
 static uint32_t s_last_status_ms = 0U;
+static uint32_t s_last_diag_ms = 0U;
+static uint32_t s_last_diag_adc_count = 0U;
+static uint32_t s_last_diag_cc_count = 0U;
+static uint32_t s_last_diag_cv_count = 0U;
+static bool s_trace_enabled = false;
+static uint32_t s_trace_rate_hz = DCDC_TRACE_DEFAULT_RATE_HZ;
+static uint32_t s_last_trace_ms = 0U;
+
+static void print_dcdc_trace_sample(void)
+{
+    DCDC_PowerStatus_t status;
+    DCDC_RuntimeConfig_t config;
+    DCDC_CurrentSample_t current_sample;
+    DCDC_VoltageSample_t voltage_sample;
+    const bool has_status = DCDC_PowerGetStatus(&status);
+    const bool has_config = DCDC_PowerGetConfig(&config);
+    const bool has_current = dcdc_current_get_sample(&current_sample);
+    const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
+    const int32_t iref = has_status ? status.current_reference_ma : 0;
+    const int32_t vset = has_config ? config.voltage_setpoint_mv : 0;
+    const int32_t iout = has_current ? current_sample.current_ma : 0;
+    const int32_t vout = has_voltage ? (int32_t)voltage_sample.voltage_mv : 0;
+    char line[64];
+
+    /* Keep Teleplot frames free of logger prefixes.  Values are explicitly
+     * zeroed when the corresponding sample is not valid, so a stale sample
+     * cannot be mistaken for a current measurement. */
+    (void)snprintf(line, sizeof(line), ">cc_iref:%ld\r\n", (long)iref);
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">cc_iout:%ld\r\n", (long)iout);
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">cc_error:%ld\r\n",
+                   (long)(iref - iout));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">cv_vset:%ld\r\n", (long)vset);
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">cv_vout:%ld\r\n", (long)vout);
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">cv_error:%ld\r\n",
+                   (long)(vset - vout));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_ilim:%ld\r\n",
+                   (long)(has_status ? status.current_reference_limit_ma : 0));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_duty:%u\r\n",
+                   (unsigned)(has_status ? status.duty_permille : 0U));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_mode:%u\r\n",
+                   (unsigned)(has_status ? status.mode : 0U));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_state:%u\r\n",
+                   (unsigned)(has_status ? status.state : 0U));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_fault:%u\r\n",
+                   (unsigned)(has_status ? status.fault : 0U));
+    (void)logger_write(line);
+}
+
+static void process_dcdc_trace(char *command, char *cursor)
+{
+    uint32_t rate_hz = DCDC_TRACE_DEFAULT_RATE_HZ;
+    char *value = command;
+    char *extra;
+
+    if (value == NULL) {
+        LOGW("DCDC", "invalid TRACE command\r\n");
+        return;
+    }
+    if (strcmp(value, "OFF") == 0) {
+        if (next_token(&cursor) != NULL) {
+            LOGW("DCDC", "invalid TRACE OFF arguments\r\n");
+            return;
+        }
+        s_trace_enabled = false;
+        LOGI("DCDC", "trace OFF\r\n");
+        return;
+    }
+    if (strcmp(value, "STATUS") == 0) {
+        if (next_token(&cursor) != NULL) {
+            LOGW("DCDC", "invalid TRACE STATUS arguments\r\n");
+            return;
+        }
+        LOGI("DCDC", "trace %s rate=%luHz\r\n",
+             s_trace_enabled ? "ON" : "OFF",
+             (unsigned long)s_trace_rate_hz);
+        return;
+    }
+    if (strcmp(value, "ON") != 0) {
+        LOGW("DCDC", "invalid TRACE command\r\n");
+        return;
+    }
+
+    extra = next_token(&cursor);
+    if (extra != NULL &&
+        (!parse_uint32(extra, &rate_hz) || next_token(&cursor) != NULL)) {
+        LOGW("DCDC", "invalid TRACE ON rate\r\n");
+        return;
+    }
+    if (rate_hz < DCDC_TRACE_MIN_RATE_HZ ||
+        rate_hz > DCDC_TRACE_MAX_RATE_HZ) {
+        LOGW("DCDC", "TRACE rate out of range=%luHz\r\n",
+             (unsigned long)rate_hz);
+        return;
+    }
+
+    s_trace_rate_hz = rate_hz;
+    s_last_trace_ms = HAL_GetTick();
+    s_trace_enabled = true;
+    LOGI("DCDC", "trace ON rate=%luHz\r\n", (unsigned long)rate_hz);
+}
 
 static void print_dcdc_status(void)
 {
@@ -289,7 +415,7 @@ static void print_dcdc_status(void)
     const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
     if (DCDC_PowerGetStatus(&status)) {
         LOGI("DCDC", "status state=%u(%s) mode=%u(%s) fault=%u(%s) duty=%u "
-             "iref=%ld\r\n",
+             "iref=%ld ilim=%ld\r\n",
              (unsigned)status.state,
              DCDC_StateToString(status.state),
              (unsigned)status.mode,
@@ -297,7 +423,8 @@ static void print_dcdc_status(void)
              (unsigned)status.fault,
              DCDC_FaultToString(status.fault),
              (unsigned)status.duty_permille,
-             (long)status.current_reference_ma);
+             (long)status.current_reference_ma,
+             (long)status.current_reference_limit_ma);
         LOGI("DCDC", "voltage valid=%u raw=%u mv=%lu seq=%lu age_ms=%lu\r\n",
              (unsigned)has_voltage,
              has_voltage ? (unsigned)voltage_sample.raw : 0U,
@@ -306,26 +433,6 @@ static void print_dcdc_status(void)
                  has_voltage ? (unsigned long)
                  ((HAL_GetTick() * 1000UL -
                    voltage_sample.timestamp_us) / 1000UL) : 0UL);
-        LOGI("DCDC", "adc vdda=%lumV pa6_pin=%lumV divider=%lu/%lu\r\n",
-             (unsigned long)(adc_get_vdd_uv() / 1000UL),
-             has_voltage ? (unsigned long)(((uint64_t)adc_get_vdd_uv() *
-                 voltage_sample.raw) / DCDC_ADC_RESOLUTION_COUNTS / 1000ULL)
-                         : 0UL,
-             (unsigned long)DCDC_VOLTAGE_DIVIDER_TOP_OHM,
-             (unsigned long)DCDC_VOLTAGE_DIVIDER_BOTTOM_OHM);
-        LOGI("DCDC", "adc vrefint_raw=%lu adc1_sqr3=%lu adc1_smpr2=0x%08lx "
-             "adc1_cr1=0x%08lx adc1_cr2=0x%08lx\r\n",
-             (unsigned long)adc_get_vrefint_raw(),
-             (unsigned long)ADC1->SQR3,
-             (unsigned long)ADC1->SMPR2,
-             (unsigned long)ADC1->CR1,
-             (unsigned long)ADC1->CR2);
-        LOGI("DCDC", "adc2_sqr3=%lu adc2_smpr2=0x%08lx "
-             "adc2_cr1=0x%08lx adc2_cr2=0x%08lx\r\n",
-             (unsigned long)ADC2->SQR3,
-             (unsigned long)ADC2->SMPR2,
-             (unsigned long)ADC2->CR1,
-             (unsigned long)ADC2->CR2);
         LOGI("DCDC", "current valid=%u raw=%d ma=%ld seq=%lu age_ms=%lu\r\n",
              (unsigned)has_current,
              has_current ? (int)current_sample.raw : 0,
@@ -334,21 +441,35 @@ static void print_dcdc_status(void)
              has_current ? (unsigned long)
                  ((HAL_GetTick() * 1000UL -
                  current_sample.timestamp_us) / 1000UL) : 0UL);
-        LOGI("DCDC", "adc pa7_pin=%lumV raw_pa7=%u/4095\r\n",
-             has_current ? (unsigned long)(((uint64_t)adc_get_vdd_uv() *
-                 (uint16_t)current_sample.raw) /
-                 DCDC_ADC_RESOLUTION_COUNTS / 1000ULL) : 0UL,
-             has_current ? (unsigned)current_sample.raw : 0U);
         if (dcdc_voltage_get_diagnostics(&adc_diagnostics)) {
-            LOGI("DCDC", "adc cb=%lu ht=%lu dma_err=%lu adc_err=%lu "
-                 "last_cb_ms=%lu last_dma_isr=0x%08lx last_adc=0x%08lx\r\n",
-                 (unsigned long)adc_diagnostics.callback_count,
-                 (unsigned long)adc_diagnostics.half_transfer_count,
-                 (unsigned long)adc_diagnostics.dma_error_count,
-                 (unsigned long)adc_diagnostics.adc_error_count,
-                 (unsigned long)adc_diagnostics.last_callback_ms,
-                 (unsigned long)adc_diagnostics.last_dma_isr,
-                 (unsigned long)adc_diagnostics.last_adc_error);
+            const uint32_t diag_now_ms = HAL_GetTick();
+            const uint32_t diag_elapsed_ms = diag_now_ms - s_last_diag_ms;
+            const uint32_t adc_rate = (diag_elapsed_ms == 0U ||
+                adc_diagnostics.callback_count < s_last_diag_adc_count) ? 0U :
+                ((adc_diagnostics.callback_count - s_last_diag_adc_count) *
+                 1000UL) / diag_elapsed_ms;
+            const uint32_t cc_rate = (diag_elapsed_ms == 0U ||
+                adc_diagnostics.current_tick_count < s_last_diag_cc_count) ? 0U :
+                ((adc_diagnostics.current_tick_count - s_last_diag_cc_count) *
+                 1000UL) / diag_elapsed_ms;
+            const uint32_t cv_rate = (diag_elapsed_ms == 0U ||
+                adc_diagnostics.voltage_tick_count < s_last_diag_cv_count) ? 0U :
+                ((adc_diagnostics.voltage_tick_count - s_last_diag_cv_count) *
+                 1000UL) / diag_elapsed_ms;
+            LOGI("DCDC", "control cc=%lu cv=%lu "
+                 "rate=%lu/%lu/%luHz target=%lu/%lu/%luHz\r\n",
+                 (unsigned long)adc_diagnostics.current_tick_count,
+                 (unsigned long)adc_diagnostics.voltage_tick_count,
+                 (unsigned long)adc_rate,
+                 (unsigned long)cc_rate,
+                 (unsigned long)cv_rate,
+                 (unsigned long)DCDC_ADC_SAMPLE_FREQUENCY_HZ,
+                 (unsigned long)DCDC_CONTROL_LOOP_FREQUENCY_HZ,
+                 (unsigned long)DCDC_VOLTAGE_LOOP_FREQUENCY_HZ);
+            s_last_diag_ms = diag_now_ms;
+            s_last_diag_adc_count = adc_diagnostics.callback_count;
+            s_last_diag_cc_count = adc_diagnostics.current_tick_count;
+            s_last_diag_cv_count = adc_diagnostics.voltage_tick_count;
         }
     }
 }
@@ -359,6 +480,7 @@ static void process_dcdc_command(char *line)
     char *root = next_token(&cursor);
     char *name;
     char *value;
+    char *trace_command;
 
     if (root == NULL || strcmp(root, "DCDC") != 0) {
         LOGW("UART", "invalid command\r\n");
@@ -375,6 +497,11 @@ static void process_dcdc_command(char *line)
     }
     if (name != NULL && strcmp(name, "OPEN_START") == 0) {
         process_dcdc_open_start(cursor);
+        return;
+    }
+    if (name != NULL && strcmp(name, "TRACE") == 0) {
+        trace_command = next_token(&cursor);
+        process_dcdc_trace(trace_command, cursor);
         return;
     }
     value = next_token(&cursor);
@@ -400,7 +527,7 @@ static void process_dcdc_command(char *line)
              "<KP_I> <KI_I> <KP_V> <KI_V>; "
              "OPEN_START <DUTY_PERMILLE> <OVP_MV> <OCP_MA>; "
              "CAL CURRENT <OFFSET_RAW> <GAIN_NUM> <GAIN_DEN>; "
-             "START/STOP/STATUS/DEFAULT\r\n");
+             "START/STOP/STATUS/TRACE ON [HZ]/TRACE OFF/TRACE STATUS/DEFAULT\r\n");
     } else if (strcmp(name, "STATUS") == 0) {
         if (value != NULL) {
             if (strcmp(value, "0") == 0 || strcmp(value, "OFF") == 0) {
@@ -505,6 +632,12 @@ void BLC_UartControl_Process(void)
         (uint32_t)(now_ms - s_last_status_ms) >= 1000U) {
         s_last_status_ms = now_ms;
         print_dcdc_status();
+    }
+    if (s_trace_enabled && s_trace_rate_hz != 0U &&
+        (uint32_t)(now_ms - s_last_trace_ms) >=
+        (1000U / s_trace_rate_hz)) {
+        s_last_trace_ms = now_ms;
+        print_dcdc_trace_sample();
     }
 
     uint8_t buffer[16];

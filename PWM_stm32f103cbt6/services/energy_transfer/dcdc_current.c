@@ -13,17 +13,14 @@ static volatile int32_t s_current_ma_per_raw_q16;
 
 static void dcdc_current_prepare_fast_scale(void)
 {
-    const uint32_t vdda_uv = (s_calibration.vdda_uv != 0U)
-        ? s_calibration.vdda_uv : adc_get_vdd_uv();
-    const uint64_t numerator = (uint64_t)vdda_uv * 1000ULL *
-                               DCDC_PA7_AMPLIFIER_GAIN_DEN *
-                               DCDC_PA7_CURRENT_CORRECTION_NUM * 65536ULL;
-    const uint64_t denominator = (uint64_t)DCDC_ADC_RESOLUTION_COUNTS *
-                                 DCDC_PA7_SHUNT_RESISTOR_UOHM *
-                                 DCDC_PA7_AMPLIFIER_GAIN_NUM *
-                                 DCDC_PA7_CURRENT_CORRECTION_DEN;
-    s_current_ma_per_raw_q16 = (denominator == 0U)
-        ? 0 : (int32_t)(numerator / denominator);
+    const uint32_t vdda_uv = adc_get_vdd_uv();
+    if (vdda_uv == 0U || s_calibration.current_gain_num <= 0 ||
+        s_calibration.current_gain_den <= 0) {
+        s_current_ma_per_raw_q16 = 0;
+        return;
+    }
+    s_current_ma_per_raw_q16 = DCDC_CalculatePa7MaPerRawQ16(
+        vdda_uv, &s_calibration);
 }
 
 /** @brief Initialize PA7 current acquisition in the stopped state. */
@@ -52,6 +49,7 @@ void dcdc_current_start(void)
     g_bms.adc_dcdc_current = 0;
     s_sequence = 0U;
     s_timestamp_us = 0U;
+    dcdc_current_prepare_fast_scale();
     s_running = true;
 }
 
@@ -107,7 +105,12 @@ bool dcdc_current_get_sample(DCDC_CurrentSample_t *sample)
 bool dcdc_current_set_calibration(const DCDC_AdcCalibration_t *calibration)
 {
     if (calibration == NULL || !calibration->valid ||
-        calibration->current_gain_den == 0) {
+        calibration->current_offset_raw < 0 ||
+        calibration->current_offset_raw >= DCDC_ADC_RESOLUTION_COUNTS ||
+        calibration->current_gain_num <= 0 ||
+        calibration->current_gain_num > DCDC_CURRENT_CAL_GAIN_MAX ||
+        calibration->current_gain_den <= 0 ||
+        calibration->current_gain_den > DCDC_CURRENT_CAL_GAIN_MAX) {
         return false;
     }
     s_calibration = *calibration;
@@ -128,6 +131,13 @@ int32_t dcdc_current_raw_to_ma_fast(uint16_t raw)
         return 0;
     }
     return (int32_t)(((int64_t)corrected_raw * s_current_ma_per_raw_q16) >> 16);
+}
+
+int32_t dcdc_current_get_measurable_max_ma(void)
+{
+    return DCDC_ConvertPa7ToCurrentMa(
+        (uint16_t)(DCDC_ADC_RESOLUTION_COUNTS - 1U),
+        adc_get_vdd_uv(), &s_calibration);
 }
 
 /** @brief Report whether PA7 current calibration is usable. */

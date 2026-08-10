@@ -2,8 +2,9 @@ D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:8:16:
 D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:20:6:PI_Init	24	static
 D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:31:6:PI_Reset	16	static
 D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:41:16:pi_update_ns	160	static
-D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:84:9:PI_Update	24	static
-D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:89:9:PI_UpdateNs	24	static
-D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:94:6:PI_PrepareFast	40	static
-D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:105:9:PI_UpdateFast	192	static
-D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:142:6:PI_SetGains	24	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:97:9:PI_Update	32	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:106:9:PI_UpdateLimited	32	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:113:9:PI_UpdateNs	32	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:122:6:PI_PrepareFast	40	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:133:9:PI_UpdateFast	208	static
+D:/Projects/PWM/PWM_stm32f103cbt6/services/energy_transfer/pi_controller.c:173:6:PI_SetGains	24	static

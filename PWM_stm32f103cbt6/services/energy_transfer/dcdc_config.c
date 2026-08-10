@@ -31,9 +31,21 @@ uint8_t DCDC_ConfigValidate(const DCDC_RuntimeConfig_t *config)
         config->current_setpoint_ma < 0 ||
         config->current_max_ma < 0 ||
         config->current_setpoint_ma > config->current_max_ma ||
+        config->current_kp < 0 ||
+        config->current_kp > DCDC_PI_GAIN_MAX ||
+        config->current_ki < 0 ||
+        config->current_ki > DCDC_PI_GAIN_MAX ||
+        config->voltage_kp < 0 ||
+        config->voltage_kp > DCDC_PI_GAIN_MAX ||
+        config->voltage_ki < 0 ||
+        config->voltage_ki > DCDC_PI_GAIN_MAX ||
         config->overvoltage_limit_mv < 0 ||
         config->undervoltage_limit_mv < 0 ||
         config->overcurrent_limit_ma < 0 ||
+        (config->overvoltage_limit_mv > 0 &&
+         config->voltage_setpoint_mv >= config->overvoltage_limit_mv) ||
+        (config->overcurrent_limit_ma > 0 &&
+         config->current_max_ma > config->overcurrent_limit_ma) ||
         config->soft_start_time_ms == 0U ||
         config->soft_stop_time_ms == 0U) {
         return 0U;
@@ -87,7 +99,10 @@ int32_t DCDC_ConvertPa7ToCurrentMa(uint16_t raw,
      * PA7 hardware path: 10 mOhm shunt and gain 31.36.
      * current_gain_num/den is only an optional correction multiplier. */
     if (vdda_uv == 0U || calibration == NULL || !calibration->valid ||
-        calibration->current_gain_den <= 0) {
+        calibration->current_gain_num <= 0 ||
+        calibration->current_gain_num > DCDC_CURRENT_CAL_GAIN_MAX ||
+        calibration->current_gain_den <= 0 ||
+        calibration->current_gain_den > DCDC_CURRENT_CAL_GAIN_MAX) {
         return 0;
     }
     const int32_t corrected_raw = (int32_t)raw -
@@ -106,6 +121,27 @@ int32_t DCDC_ConvertPa7ToCurrentMa(uint16_t raw,
                                   DCDC_PA7_AMPLIFIER_GAIN_NUM *
                                   (uint32_t)calibration->current_gain_den);
     return (int32_t)current_ma;
+}
+
+int32_t DCDC_CalculatePa7MaPerRawQ16(
+    uint32_t vdda_uv, const DCDC_AdcCalibration_t *calibration)
+{
+    if (vdda_uv == 0U || calibration == NULL || !calibration->valid ||
+        calibration->current_gain_num <= 0 ||
+        calibration->current_gain_num > DCDC_CURRENT_CAL_GAIN_MAX ||
+        calibration->current_gain_den <= 0 ||
+        calibration->current_gain_den > DCDC_CURRENT_CAL_GAIN_MAX) {
+        return 0;
+    }
+    const uint64_t numerator = (uint64_t)vdda_uv * 1000ULL *
+                               DCDC_PA7_AMPLIFIER_GAIN_DEN *
+                               (uint32_t)calibration->current_gain_num *
+                               65536ULL;
+    const uint64_t denominator = (uint64_t)DCDC_ADC_RESOLUTION_COUNTS *
+                                 DCDC_PA7_SHUNT_RESISTOR_UOHM *
+                                 DCDC_PA7_AMPLIFIER_GAIN_NUM *
+                                 (uint32_t)calibration->current_gain_den;
+    return (denominator == 0U) ? 0 : (int32_t)(numerator / denominator);
 }
 
 /** @brief Convert the selected BLC cell ADC result to millivolts. */

@@ -46,6 +46,7 @@ typedef struct
     DCDC_Fault_t fault;
     uint16_t duty_permille;
     int32_t current_reference_ma;
+    int32_t current_reference_limit_ma;
     uint32_t state_timestamp_ms;
 } DCDC_PowerStatus_t;
 
@@ -93,11 +94,15 @@ bool DCDC_PowerRequestStop(void);
  */
 void DCDC_PowerProcess(uint32_t now_ms);
 
-/** @brief Fast inline duty accessor for 80kHz ISR PWM updates. */
+/** @brief Fast inline duty accessor for 10 kHz ISR PWM updates. */
 uint16_t DCDC_PowerGetDutyFast(void);
 
-/** @brief Execute the 80 kHz fast CC tick and schedule the 10 kHz CV tick. */
-void DCDC_PowerControlTick(uint32_t now_us);
+/** @brief Execute the 10 kHz CC tick and schedule the 500 Hz CV tick. */
+void DCDC_PowerControlTick(void);
+
+/** @brief Copy ISR control-loop counters for commissioning diagnostics. */
+void DCDC_PowerGetControlTickCounts(uint32_t *current_ticks,
+                                    uint32_t *voltage_ticks);
 
 /**
  * @brief Request a PWM-off gap for exclusive BLC/ADC1 measurement.

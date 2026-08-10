@@ -19,17 +19,16 @@ typedef enum
 {
     DCDC_CONTROLLER_OK = 0,
     DCDC_CONTROLLER_INVALID,
-    DCDC_CONTROLLER_STALE_SAMPLE,
-    DCDC_CONTROLLER_PROTECTION
+    DCDC_CONTROLLER_OVERVOLTAGE,
+    DCDC_CONTROLLER_OVERCURRENT
 } DCDC_ControllerResult_t;
 
 typedef struct
 {
     DCDC_ControlMode_t mode;
     int32_t current_reference_ma;
+    int32_t current_reference_limit_ma;
     uint16_t duty_command_permille;
-    uint32_t last_current_sequence;
-    uint32_t last_voltage_sequence;
     bool voltage_protection_trip;
     bool current_protection_trip;
 } DCDC_ControllerStatus_t;
@@ -78,19 +77,6 @@ bool DCDC_ControllerSetVoltageSetpoint(int32_t voltage_setpoint_mv);
 void DCDC_ControllerReset(void);
 
 /**
- * @brief Execute one control update from timestamped PA7/PA6 samples.
- * @param current_sample  Inner-loop PA7 sample; must be valid and new.
- * @param voltage_sample  PA6 Vout sample; must be valid and fresh.
- * @param now_us          Monotonic control timestamp in microseconds.
- * @return Result indicating success, stale input, invalid input or protection.
- * @sideeffect Updates PI state, reference, duty and protection flags.
- */
-DCDC_ControllerResult_t DCDC_ControllerProcess(
-    const DCDC_CurrentSample_t *current_sample,
-    const DCDC_VoltageSample_t *voltage_sample,
-    uint32_t now_us);
-
-/**
  * @brief Copy active controller configuration.
  * @param config  Destination; NULL returns false.
  * @return true when copied.
@@ -110,13 +96,12 @@ bool DCDC_ControllerGetStatus(DCDC_ControllerStatus_t *status);
  */
 uint16_t DCDC_ControllerGetDutyCommandPermille(void);
 
-/** @brief Run the division-free 80 kHz inner current-loop path. */
+/** @brief Run the division-free 10 kHz inner current-loop path. */
 DCDC_ControllerResult_t DCDC_ControllerFastCurrentTick(uint16_t current_raw,
-                                                        uint16_t voltage_raw,
-                                                        uint32_t now_us);
+                                                        uint16_t voltage_raw);
 
-/** @brief Run the slower outer voltage loop from the latest PA6 raw sample. */
+/** @brief Run the 500 Hz outer voltage loop with a soft-start current limit. */
 DCDC_ControllerResult_t DCDC_ControllerSlowVoltageTick(uint16_t voltage_raw,
-                                                        uint32_t now_us);
+                                                        int32_t current_limit_ma);
 
 #endif

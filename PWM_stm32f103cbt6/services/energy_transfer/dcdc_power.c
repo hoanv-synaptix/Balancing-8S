@@ -16,6 +16,9 @@ static DCDC_PowerStatus_t s_status;
 static uint32_t s_last_process_ms;
 static int32_t s_ramp_current_ma;
 static uint8_t s_fast_tick_divider;
+static volatile int32_t s_cv_current_limit_ma;
+static volatile uint32_t s_current_tick_count;
+static volatile uint32_t s_voltage_tick_count;
 static volatile bool s_fast_fault_pending;
 static volatile DCDC_Fault_t s_fast_fault;
 
@@ -81,6 +84,9 @@ static void dcdc_power_fault(DCDC_Fault_t fault, uint32_t now_ms)
     s_status.fault = fault;
     s_status.state = DCDC_STATE_FAULT;
     s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
+    s_status.current_reference_ma = 0;
+    s_status.current_reference_limit_ma = 0;
+    s_cv_current_limit_ma = 0;
     s_status.state_timestamp_ms = now_ms;
 }
 
@@ -93,10 +99,14 @@ bool DCDC_PowerInit(void)
     s_status.fault = DCDC_FAULT_NONE;
     s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
     s_status.current_reference_ma = 0;
+    s_status.current_reference_limit_ma = 0;
     s_status.state_timestamp_ms = HAL_GetTick();
     s_last_process_ms = s_status.state_timestamp_ms;
     s_ramp_current_ma = 0;
     s_fast_tick_divider = 0U;
+    s_cv_current_limit_ma = 0;
+    s_current_tick_count = 0U;
+    s_voltage_tick_count = 0U;
     s_fast_fault_pending = false;
     s_fast_fault = DCDC_FAULT_NONE;
 
@@ -180,6 +190,19 @@ bool DCDC_PowerRequestStart(void)
              (long)s_config.current_max_ma);
         return false;
     }
+    const uint32_t measurable_voltage_mv = DCDC_ConvertPa6ToVoutMv(
+        (uint16_t)(DCDC_ADC_RESOLUTION_COUNTS - 1U), adc_get_vdd_uv());
+    const int32_t measurable_current_ma = dcdc_current_get_measurable_max_ma();
+    if ((uint32_t)s_config.overvoltage_limit_mv >= measurable_voltage_mv ||
+        s_config.overcurrent_limit_ma >= measurable_current_ma) {
+        LOGW("DCDC", "start rejected protection range ovp=%ld/%lu "
+             "ocp=%ld/%ld\r\n",
+             (long)s_config.overvoltage_limit_mv,
+             (unsigned long)measurable_voltage_mv,
+             (long)s_config.overcurrent_limit_ma,
+             (long)measurable_current_ma);
+        return false;
+    }
 
     DCDC_ControllerReset();
     if (!dcdc_voltage_start()) {
@@ -193,7 +216,12 @@ bool DCDC_PowerRequestStart(void)
     }
 
     s_ramp_current_ma = 0;
+    s_cv_current_limit_ma = 0;
+    s_fast_tick_divider = 0U;
+    s_current_tick_count = 0U;
+    s_voltage_tick_count = 0U;
     s_status.current_reference_ma = 0;
+    s_status.current_reference_limit_ma = 0;
     s_status.fault = DCDC_FAULT_NONE;
     s_status.state = (s_status.mode == DCDC_MODE_OPEN_LOOP)
         ? DCDC_STATE_OPEN_LOOP
@@ -244,12 +272,14 @@ void DCDC_PowerForceSafe(void)
     DCDC_ControllerReset();
     s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
     s_status.current_reference_ma = 0;
+    s_status.current_reference_limit_ma = 0;
+    s_cv_current_limit_ma = 0;
     s_status.state = DCDC_STATE_FAULT;
     s_status.fault = DCDC_FAULT_EXTERNAL_INTERLOCK;
     s_status.state_timestamp_ms = HAL_GetTick();
 }
 
-/** @brief Run lifecycle transitions outside the 80 kHz control interrupt. */
+/** @brief Run lifecycle transitions outside the 10 kHz control interrupt. */
 void DCDC_PowerProcess(uint32_t now_ms)
 {
     /* app_main_loop() performs BLC/UART work before reaching this function.
@@ -337,6 +367,20 @@ void DCDC_PowerProcess(uint32_t now_ms)
         return;
     }
 
+    if (s_status.mode == DCDC_MODE_CC_CV &&
+        (s_status.state == DCDC_STATE_CC_START ||
+         s_status.state == DCDC_STATE_CV_RUN)) {
+        const uint32_t elapsed_ms = now_ms - s_status.state_timestamp_ms;
+        if (elapsed_ms >= s_config.soft_start_time_ms) {
+            s_cv_current_limit_ma = s_config.current_max_ma;
+        } else {
+            s_cv_current_limit_ma = (int32_t)(((int64_t)
+                s_config.current_max_ma * elapsed_ms) /
+                s_config.soft_start_time_ms);
+        }
+        s_status.current_reference_limit_ma = s_cv_current_limit_ma;
+    }
+
     /* The power-state switch is the firmware equivalent of the PLECS power
      * enable/stop state machine.  ADC callbacks own the control calculation. */
     switch (s_status.state) {
@@ -344,12 +388,14 @@ void DCDC_PowerProcess(uint32_t now_ms)
     case DCDC_STATE_MEASUREMENT_GAP:
         /* PLECS zero-energy branch: PWM OFF before ADC1 is released to BLC. */
         s_ramp_current_ma = 0;
+        s_cv_current_limit_ma = 0;
         (void)DCDC_ControllerSetCurrentReference(0);
         (void)phase_pwm_set_duty_permille(DCDC_DUTY_MIN_PERMILLE);
         (void)phase_pwm_stop();
         dcdc_voltage_stop();
         s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
         s_status.current_reference_ma = 0;
+        s_status.current_reference_limit_ma = 0;
         s_status.state = DCDC_STATE_IDLE;
         s_status.state_timestamp_ms = now_ms;
         return;
@@ -388,8 +434,7 @@ void DCDC_PowerProcess(uint32_t now_ms)
         break;
 
     case DCDC_STATE_CV_RUN:
-        /* Cascade CC-CV feedback branch.  The outer CV PI and inner CC PI
-         * are executed by DCDC_ControllerProcess() below. */
+        /* Cascade CC-CV feedback is executed by the ADC callback. */
         break;
 
     default:
@@ -401,16 +446,17 @@ void DCDC_PowerProcess(uint32_t now_ms)
 
     if (s_status.mode != DCDC_MODE_CC_CV) {
         /* The reference is produced by the 1 ms supervisor/ramp, not by the
-         * 80 kHz interrupt. */
+         * 10 kHz interrupt. */
         s_status.current_reference_ma = s_ramp_current_ma;
+        s_status.current_reference_limit_ma = s_config.current_max_ma;
         (void)DCDC_ControllerSetCurrentReference(s_ramp_current_ma);
     }
 
     s_last_process_ms = now_ms;
 }
 
-/** @brief Execute the 80 kHz fast CC tick and schedule the 10 kHz CV tick. */
-void DCDC_PowerControlTick(uint32_t now_us)
+/** @brief Execute the 10 kHz CC tick and schedule the 500 Hz CV tick. */
+void DCDC_PowerControlTick(void)
 {
     if (s_status.state != DCDC_STATE_OPEN_LOOP &&
         s_status.state != DCDC_STATE_CC_START &&
@@ -418,19 +464,39 @@ void DCDC_PowerControlTick(uint32_t now_us)
         s_status.state != DCDC_STATE_CV_RUN) {
         return;
     }
+    s_current_tick_count++;
     if (++s_fast_tick_divider >= DCDC_VOLTAGE_TICK_DIVIDER) {
         s_fast_tick_divider = 0U;
-        if (DCDC_ControllerSlowVoltageTick(dcdc_voltage_get_raw_fast(),
-                                           now_us) == DCDC_CONTROLLER_PROTECTION) {
-            s_fast_fault = DCDC_FAULT_OVERVOLTAGE;
-            s_fast_fault_pending = true;
+        if (s_status.mode == DCDC_MODE_CC_CV) {
+            s_voltage_tick_count++;
+            const DCDC_ControllerResult_t voltage_result =
+                DCDC_ControllerSlowVoltageTick(dcdc_voltage_get_raw_fast(),
+                                               s_cv_current_limit_ma);
+            if (voltage_result == DCDC_CONTROLLER_INVALID) {
+                s_fast_fault = DCDC_FAULT_CONFIG;
+                s_fast_fault_pending = true;
+                (void)phase_pwm_set_duty_permille_fast(
+                    DCDC_DUTY_MIN_PERMILLE);
+                return;
+            }
+            DCDC_ControllerStatus_t controller_status;
+            if (DCDC_ControllerGetStatus(&controller_status)) {
+                s_status.current_reference_ma =
+                    controller_status.current_reference_ma;
+                s_status.current_reference_limit_ma =
+                    controller_status.current_reference_limit_ma;
+            }
         }
     }
 
-    if (DCDC_ControllerFastCurrentTick(dcdc_current_get_raw_fast(),
-                                       dcdc_voltage_get_raw_fast(), now_us) ==
-        DCDC_CONTROLLER_PROTECTION) {
-        s_fast_fault = DCDC_FAULT_OVERCURRENT;
+    const DCDC_ControllerResult_t current_result =
+        DCDC_ControllerFastCurrentTick(
+            dcdc_current_get_raw_fast(),
+            dcdc_voltage_get_raw_protection_fast());
+    if (current_result == DCDC_CONTROLLER_OVERVOLTAGE ||
+        current_result == DCDC_CONTROLLER_OVERCURRENT) {
+        s_fast_fault = (current_result == DCDC_CONTROLLER_OVERVOLTAGE)
+            ? DCDC_FAULT_OVERVOLTAGE : DCDC_FAULT_OVERCURRENT;
         s_fast_fault_pending = true;
         (void)phase_pwm_set_duty_permille_fast(DCDC_DUTY_MIN_PERMILLE);
         return;
@@ -440,6 +506,17 @@ void DCDC_PowerControlTick(uint32_t now_us)
     if (phase_pwm_set_duty_permille_fast(s_status.duty_permille) != PWM_OK) {
         s_fast_fault = DCDC_FAULT_PWM;
         s_fast_fault_pending = true;
+    }
+}
+
+void DCDC_PowerGetControlTickCounts(uint32_t *current_ticks,
+                                    uint32_t *voltage_ticks)
+{
+    if (current_ticks != NULL) {
+        *current_ticks = s_current_tick_count;
+    }
+    if (voltage_ticks != NULL) {
+        *voltage_ticks = s_voltage_tick_count;
     }
 }
 

@@ -19,7 +19,7 @@ static volatile bool s_configured;
 static volatile bool s_running;
 static volatile uint32_t s_sequence;
 static volatile uint32_t s_timestamp_us;
-static uint64_t s_timestamp_ns;
+static volatile uint16_t s_raw_voltage_protection;
 
 volatile bool g_dcdc_dma_error = false;
 volatile bool g_dcdc_adc_error = false;
@@ -103,6 +103,7 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
 
     g_dcdc_adc_callback_count++;
     g_dcdc_last_callback_ms = HAL_GetTick();
+    s_raw_voltage_protection = raw_v;
 
     if (!s_v_filter_init) {
         for (uint8_t i = 0U; i < 16U; i++) {
@@ -120,12 +121,12 @@ void HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc)
     g_bms.adc_dcdc_voltage = (uint16_t)((s_v_filter_sum + 8U) >> 4);
 
     s_sequence++;
-    s_timestamp_us = (uint32_t)(HAL_GetTick() * 1000UL);
+    s_timestamp_us = HAL_GetTick() * 1000UL;
     /* In STM32F1 regular simultaneous dual mode, ADC1 DMA receives the
      * packed ADC1/ADC2 result: ADC1 is in the low half-word and ADC2 (PA7)
      * is in the high half-word.  ADC2->DR is not the synchronized DMA pair. */
     dcdc_current_publish_raw(current_raw, s_timestamp_us);
-    DCDC_PowerControlTick(s_timestamp_us);
+    DCDC_PowerControlTick();
 }
 
 void HAL_ADC_ErrorCallback(ADC_HandleTypeDef *hadc)
@@ -155,11 +156,17 @@ bool dcdc_voltage_init(void)
 {
     HAL_TIM_Base_Stop(&htim3);
 
+    const uint32_t timer_clock_hz = HAL_RCC_GetPCLK1Freq() * 2UL;
+    const uint32_t half_pwm_ticks = timer_clock_hz /
+                                     (2UL * DCDC_PWM_FREQUENCY_HZ);
+    const uint32_t sample_delay_ticks =
+        (half_pwm_ticks * DCDC_ADC_SAMPLE_PHASE_PERMILLE + 500UL) / 1000UL;
+
     htim3.Instance = TIM3;
     htim3.Init.Prescaler = 0U;
     htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
-    htim3.Init.Period = (HAL_RCC_GetPCLK1Freq() * 2UL /
-                        DCDC_ADC_SAMPLE_FREQUENCY_HZ) - 1UL;
+    htim3.Init.Period = (timer_clock_hz /
+                         DCDC_ADC_SAMPLE_FREQUENCY_HZ) - 1UL;
     htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
     htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
     if (HAL_TIM_Base_Init(&htim3) != HAL_OK) {
@@ -167,8 +174,39 @@ bool dcdc_voltage_init(void)
         return false;
     }
 
+    TIM_ClockConfigTypeDef clock_config = {0};
+    clock_config.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+    if (HAL_TIM_ConfigClockSource(&htim3, &clock_config) != HAL_OK ||
+        HAL_TIM_OC_Init(&htim3) != HAL_OK) {
+        s_configured = false;
+        return false;
+    }
+
+    TIM_SlaveConfigTypeDef slave_config = {0};
+    slave_config.SlaveMode = TIM_SLAVEMODE_RESET;
+    slave_config.InputTrigger = TIM_TS_ITR0;
+    slave_config.TriggerPolarity = TIM_TRIGGERPOLARITY_NONINVERTED;
+    slave_config.TriggerPrescaler = TIM_TRIGGERPRESCALER_DIV1;
+    slave_config.TriggerFilter = 0U;
+    if (HAL_TIM_SlaveConfigSynchro(&htim3, &slave_config) != HAL_OK) {
+        s_configured = false;
+        return false;
+    }
+
+    TIM_OC_InitTypeDef oc_config = {0};
+    oc_config.OCMode = TIM_OCMODE_PWM2;
+    oc_config.Pulse = sample_delay_ticks;
+    oc_config.OCPolarity = TIM_OCPOLARITY_HIGH;
+    oc_config.OCFastMode = TIM_OCFAST_DISABLE;
+    if (sample_delay_ticks == 0U ||
+        sample_delay_ticks >= htim3.Init.Period ||
+        HAL_TIM_OC_ConfigChannel(&htim3, &oc_config, TIM_CHANNEL_1) != HAL_OK) {
+        s_configured = false;
+        return false;
+    }
+
     TIM_MasterConfigTypeDef master_config = {0};
-    master_config.MasterOutputTrigger = TIM_TRGO_UPDATE;
+    master_config.MasterOutputTrigger = TIM_TRGO_OC1REF;
     master_config.MasterSlaveMode = TIM_MASTERSLAVEMODE_ENABLE;
     if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &master_config) !=
         HAL_OK) {
@@ -197,8 +235,8 @@ bool dcdc_voltage_init(void)
     dcdc_current_init();
 
     s_sequence = 0U;
-    s_timestamp_ns = 0U;
     s_timestamp_us = 0U;
+    s_raw_voltage_protection = 0U;
     s_v_filter_sum = 0U;
     s_v_filter_idx = 0U;
     s_v_filter_init = false;
@@ -244,14 +282,12 @@ bool dcdc_voltage_start(void)
 
     g_bms.adc_dcdc_voltage = 0U;
     s_sequence = 0U;
+    s_raw_voltage_protection = 0U;
     s_v_filter_sum = 0U;
     s_v_filter_idx = 0U;
     s_v_filter_init = false;
     dcdc_current_start();
-    /* Align the ISR timestamp with the application HAL millisecond clock;
-     * subsequent samples advance by the fixed 12.5 us control period. */
-    s_timestamp_ns = (uint64_t)HAL_GetTick() * 1000000ULL;
-    s_timestamp_us = (uint32_t)(s_timestamp_ns / 1000ULL);
+    s_timestamp_us = HAL_GetTick() * 1000UL;
     if (HAL_ADCEx_MultiModeStart_DMA(&hadc1,
                                      s_voltage_buffer,
                                      DCDC_VOLTAGE_DMA_SAMPLE_COUNT) !=
@@ -263,7 +299,7 @@ bool dcdc_voltage_start(void)
         (void)HAL_ADC_Stop(&hadc2);
         return false;
     }
-    if (HAL_TIM_Base_Start(&htim3) != HAL_OK) {
+    if (HAL_TIM_OC_Start(&htim3, TIM_CHANNEL_1) != HAL_OK) {
         LOGE("DCDC", "TIM3 ADC trigger start failed\r\n");
         (void)HAL_ADCEx_MultiModeStop_DMA(&hadc1);
         (void)HAL_ADC_Stop(&hadc2);
@@ -287,7 +323,7 @@ void dcdc_voltage_stop(void)
      * hadc2 state as well so the next start does not inherit REG_BUSY. */
     (void)HAL_ADC_Stop(&hadc2);
     dcdc_current_stop();
-    (void)HAL_TIM_Base_Stop(&htim3);
+    (void)HAL_TIM_OC_Stop(&htim3, TIM_CHANNEL_1);
     s_running = false;
     dcdc_voltage_restore_adc_software();
 }
@@ -318,6 +354,11 @@ uint16_t dcdc_voltage_get_raw_fast(void)
     return s_running ? g_bms.adc_dcdc_voltage : 0U;
 }
 
+uint16_t dcdc_voltage_get_raw_protection_fast(void)
+{
+    return s_running ? s_raw_voltage_protection : 0U;
+}
+
 bool dcdc_voltage_get_diagnostics(DCDC_AdcDiagnostics_t *diagnostics)
 {
     if (diagnostics == NULL) {
@@ -331,5 +372,8 @@ bool dcdc_voltage_get_diagnostics(DCDC_AdcDiagnostics_t *diagnostics)
     diagnostics->last_dma_isr = g_dcdc_last_dma_isr;
     diagnostics->last_adc_error = g_dcdc_last_adc_error;
     diagnostics->sequence = s_sequence;
+    diagnostics->raw_voltage_protection = s_raw_voltage_protection;
+    DCDC_PowerGetControlTickCounts(&diagnostics->current_tick_count,
+                                   &diagnostics->voltage_tick_count);
     return true;
 }

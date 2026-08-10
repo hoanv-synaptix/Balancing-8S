@@ -10,9 +10,9 @@ static DCDC_RuntimeConfig_t s_config;
 static DCDC_ControllerStatus_t s_status;
 static PI_Controller_t s_current_pi;
 static PI_Controller_t s_voltage_pi;
-static uint32_t s_last_voltage_loop_us;
 static uint16_t s_overvoltage_limit_raw;
 static uint32_t s_voltage_mv_per_raw_q16;
+static uint8_t s_ovp_debounce_count;
 
 static void dcdc_controller_prepare_fast_protection(void)
 {
@@ -84,6 +84,7 @@ bool DCDC_ControllerInit(const DCDC_RuntimeConfig_t *config)
     s_config = *config;
     s_status.mode = DCDC_CONTROL_MODE_CC;
     s_status.current_reference_ma = s_config.current_setpoint_ma;
+    s_status.current_reference_limit_ma = s_config.current_max_ma;
     dcdc_controller_init_pi();
     DCDC_ControllerReset();
     return true;
@@ -99,6 +100,7 @@ bool DCDC_ControllerSetConfig(const DCDC_RuntimeConfig_t *config)
     }
     s_config = *config;
     s_status.current_reference_ma = s_config.current_setpoint_ma;
+    s_status.current_reference_limit_ma = s_config.current_max_ma;
     dcdc_controller_init_pi();
     return true;
 }
@@ -113,6 +115,7 @@ bool DCDC_ControllerSetMode(DCDC_ControlMode_t mode)
     if (mode == DCDC_CONTROL_MODE_CC_CV) {
         /* Iref is generated only by the outer CV PI in cascade mode. */
         s_status.current_reference_ma = 0;
+        s_status.current_reference_limit_ma = 0;
     }
     PI_Reset(&s_current_pi);
     PI_Reset(&s_voltage_pi);
@@ -128,6 +131,7 @@ bool DCDC_ControllerSetCurrentReference(int32_t current_reference_ma)
         return false;
     }
     s_status.current_reference_ma = current_reference_ma;
+    s_status.current_reference_limit_ma = s_config.current_max_ma;
     return true;
 }
 
@@ -151,116 +155,12 @@ void DCDC_ControllerReset(void)
     PI_Reset(&s_current_pi);
     PI_Reset(&s_voltage_pi);
     s_status.current_reference_ma = 0;
+    s_status.current_reference_limit_ma = 0;
     s_status.duty_command_permille = 0U;
-    s_status.last_current_sequence = 0U;
-    s_status.last_voltage_sequence = 0U;
     s_status.voltage_protection_trip = false;
     s_status.current_protection_trip = false;
-    s_last_voltage_loop_us = 0U;
-}
-
-/** @brief Execute one validated CC/CV cascade update. */
-DCDC_ControllerResult_t DCDC_ControllerProcess(
-    const DCDC_CurrentSample_t *current_sample,
-    const DCDC_VoltageSample_t *voltage_sample,
-    uint32_t now_us)
-{
-    /* DCDC cascade controller overview:
-     *
-     *   Release A / CC:
-     *       Iref - Iout(PA7) -> current PI -> duty PWM
-     *
-     *   Release B / CC-CV:
-     *       Vset - Vout(PA6) -> voltage PI -> Iref limit
-     *       Iref - Iout(PA7) -> current PI -> duty PWM
-     *
-     * The voltage loop is deliberately slower than the current loop.  The
-     * current loop runs once for every new PA7 sample; the voltage loop runs
-     * at DCDC_VOLTAGE_LOOP_PERIOD_US.  PB0/BLC is not used in either PI.
-     */
-    if (current_sample == NULL || !current_sample->valid ||
-        current_sample->sequence == s_status.last_current_sequence) {
-        return DCDC_CONTROLLER_STALE_SAMPLE;
-    }
-
-    if (voltage_sample == NULL || !voltage_sample->valid ||
-        (uint32_t)(now_us - voltage_sample->timestamp_us) >
-            DCDC_ADC_STALE_TIMEOUT_US) {
-        return DCDC_CONTROLLER_STALE_SAMPLE;
-    }
-
-    if ((s_config.overcurrent_limit_ma > 0) &&
-        current_sample->current_ma > s_config.overcurrent_limit_ma) {
-        s_status.current_protection_trip = true;
-        s_status.duty_command_permille = 0U;
-        return DCDC_CONTROLLER_PROTECTION;
-    }
-    if ((s_config.overvoltage_limit_mv > 0) &&
-        (int32_t)voltage_sample->voltage_mv >
-            s_config.overvoltage_limit_mv) {
-        s_status.voltage_protection_trip = true;
-        s_status.duty_command_permille = 0U;
-        return DCDC_CONTROLLER_PROTECTION;
-    }
-
-    /* This switch is the firmware equivalent of the PLECS control-mode
-     * selector:
-     *   OPEN_LOOP -> fixed commissioning duty
-     *   CC        -> current PI -> duty
-     *   CC_CV     -> voltage PI -> Iref -> current PI -> duty
-     */
-    switch (s_status.mode) {
-    case DCDC_CONTROL_MODE_OPEN_LOOP:
-        /* Commissioning-only mode: no feedback. */
-        s_status.duty_command_permille = s_config.open_loop_duty_permille;
-        break;
-
-    case DCDC_CONTROL_MODE_CC:
-        /* PLECS CC branch: Iref - Iout(PA7) -> current PI -> duty. */
-        {
-            const int32_t current_error = s_status.current_reference_ma -
-                                           current_sample->current_ma;
-            s_status.duty_command_permille = (uint16_t)PI_UpdateNs(
-                &s_current_pi, current_error, DCDC_CONTROL_LOOP_PERIOD_NS);
-        }
-        break;
-
-    case DCDC_CONTROL_MODE_CC_CV:
-        /* PLECS outer CV branch: Vset - Vout(PA6) -> voltage PI -> Iref. */
-        if ((uint32_t)(now_us - s_last_voltage_loop_us) >=
-            DCDC_VOLTAGE_LOOP_PERIOD_US) {
-            const int32_t voltage_error =
-                s_config.voltage_setpoint_mv -
-                (int32_t)voltage_sample->voltage_mv;
-            s_status.current_reference_ma = PI_Update(
-                &s_voltage_pi, voltage_error, DCDC_VOLTAGE_LOOP_PERIOD_US);
-            if (s_status.current_reference_ma > s_config.current_max_ma) {
-                s_status.current_reference_ma = s_config.current_max_ma;
-            }
-            s_last_voltage_loop_us = now_us;
-            s_status.last_voltage_sequence = voltage_sample->sequence;
-        }
-
-        /* PLECS inner CC branch: Iref - Iout(PA7) -> current PI -> duty. */
-        {
-            const int32_t current_error = s_status.current_reference_ma -
-                                           current_sample->current_ma;
-            s_status.duty_command_permille = (uint16_t)PI_UpdateNs(
-                &s_current_pi, current_error, DCDC_CONTROL_LOOP_PERIOD_NS);
-        }
-        break;
-
-    default:
-        /* Invalid mode is an interlock condition, never a request for duty. */
-        s_status.duty_command_permille = DCDC_DUTY_MIN_PERMILLE;
-        return DCDC_CONTROLLER_INVALID;
-    }
-
-    if (s_status.duty_command_permille > s_config.duty_max_permille) {
-        s_status.duty_command_permille = s_config.duty_max_permille;
-    }
-    s_status.last_current_sequence = current_sample->sequence;
-    return DCDC_CONTROLLER_OK;
+    s_ovp_debounce_count = 0U;
+    dcdc_controller_prepare_fast_protection();
 }
 
 /** @brief Copy the active controller configuration to the caller. */
@@ -289,26 +189,27 @@ uint16_t DCDC_ControllerGetDutyCommandPermille(void)
     return s_status.duty_command_permille;
 }
 
-/** @brief Execute the lean 80 kHz PA7 current control path.
+/** @brief Execute the lean 10 kHz PA7 current control path.
  *
  * This function intentionally uses the precomputed raw-to-mA scale and
  * precomputed PI coefficients.  It must not perform ADC configuration,
  * UART logging, HAL tick reads, or engineering-unit division.
  */
 DCDC_ControllerResult_t DCDC_ControllerFastCurrentTick(uint16_t current_raw,
-                                                        uint16_t voltage_raw,
-                                                        uint32_t now_us)
+                                                        uint16_t voltage_raw)
 {
-    (void)now_us;
     if (s_overvoltage_limit_raw != 0U &&
         voltage_raw > s_overvoltage_limit_raw) {
+        if (s_ovp_debounce_count < DCDC_OVP_DEBOUNCE_SAMPLES) {
+            s_ovp_debounce_count++;
+        }
+    } else {
+        s_ovp_debounce_count = 0U;
+    }
+    if (s_ovp_debounce_count >= DCDC_OVP_DEBOUNCE_SAMPLES) {
         s_status.voltage_protection_trip = true;
         s_status.duty_command_permille = DCDC_DUTY_MIN_PERMILLE;
-        return DCDC_CONTROLLER_PROTECTION;
-    }
-    if (s_status.mode == DCDC_CONTROL_MODE_OPEN_LOOP) {
-        s_status.duty_command_permille = s_config.open_loop_duty_permille;
-        return DCDC_CONTROLLER_OK;
+        return DCDC_CONTROLLER_OVERVOLTAGE;
     }
 
     const int32_t current_ma = dcdc_current_raw_to_ma_fast(current_raw);
@@ -316,7 +217,11 @@ DCDC_ControllerResult_t DCDC_ControllerFastCurrentTick(uint16_t current_raw,
         current_ma > s_config.overcurrent_limit_ma) {
         s_status.current_protection_trip = true;
         s_status.duty_command_permille = DCDC_DUTY_MIN_PERMILLE;
-        return DCDC_CONTROLLER_PROTECTION;
+        return DCDC_CONTROLLER_OVERCURRENT;
+    }
+    if (s_status.mode == DCDC_CONTROL_MODE_OPEN_LOOP) {
+        s_status.duty_command_permille = s_config.open_loop_duty_permille;
+        return DCDC_CONTROLLER_OK;
     }
 
     const int32_t current_error = s_status.current_reference_ma - current_ma;
@@ -328,35 +233,28 @@ DCDC_ControllerResult_t DCDC_ControllerFastCurrentTick(uint16_t current_raw,
     return DCDC_CONTROLLER_OK;
 }
 
-/** @brief Execute the 10 kHz outer CV loop and update Iref.
+/** @brief Execute the 500 Hz outer CV loop and update Iref.
  *
- * The conversion is deliberately kept out of the 80 kHz ISR.  The caller
- * invokes this function once every eight synchronized ADC samples.
+ * The caller invokes this function once every twenty synchronized samples.
  */
 DCDC_ControllerResult_t DCDC_ControllerSlowVoltageTick(uint16_t voltage_raw,
-                                                        uint32_t now_us)
+                                                        int32_t current_limit_ma)
 {
     if (s_status.mode != DCDC_CONTROL_MODE_CC_CV) {
         return DCDC_CONTROLLER_OK;
     }
-    if (s_overvoltage_limit_raw != 0U &&
-        voltage_raw > s_overvoltage_limit_raw) {
-        s_status.voltage_protection_trip = true;
-        s_status.duty_command_permille = DCDC_DUTY_MIN_PERMILLE;
-        return DCDC_CONTROLLER_PROTECTION;
+    if (current_limit_ma < 0) {
+        current_limit_ma = 0;
+    } else if (current_limit_ma > s_config.current_max_ma) {
+        current_limit_ma = s_config.current_max_ma;
     }
 
     const int32_t voltage_mv = (int32_t)(((uint32_t)voltage_raw * s_voltage_mv_per_raw_q16) >> 16);
     const int32_t voltage_error = s_config.voltage_setpoint_mv - voltage_mv;
-    int32_t current_reference_ma = PI_Update(
-        &s_voltage_pi, voltage_error, DCDC_VOLTAGE_LOOP_PERIOD_US);
-    if (current_reference_ma < 0) {
-        current_reference_ma = 0;
-    }
-    if (current_reference_ma > s_config.current_max_ma) {
-        current_reference_ma = s_config.current_max_ma;
-    }
+    const int32_t current_reference_ma = PI_UpdateLimited(
+        &s_voltage_pi, voltage_error, DCDC_VOLTAGE_LOOP_PERIOD_US,
+        0, current_limit_ma);
     s_status.current_reference_ma = current_reference_ma;
-    s_last_voltage_loop_us = now_us;
+    s_status.current_reference_limit_ma = current_limit_ma;
     return DCDC_CONTROLLER_OK;
 }

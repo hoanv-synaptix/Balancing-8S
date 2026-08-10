@@ -25,9 +25,11 @@ if ($LASTEXITCODE -ne 0) {
 
 & $gcc `
     '-std=c11' '-Wall' '-Wextra' '-Werror' `
+    "-I${PSScriptRoot}/host_hal" `
     "-I${root}/services/energy_transfer" `
     "${PSScriptRoot}/test_dcdc_foundation.c" `
     "${root}/services/energy_transfer/dcdc_config.c" `
+    "${root}/services/energy_transfer/dcdc_controller.c" `
     "${root}/services/energy_transfer/pi_controller.c" `
     "${root}/services/energy_transfer/phase_pwm_calc.c" `
     '-o' $dcdc_out
@@ -36,3 +38,4 @@ if ($LASTEXITCODE -ne 0) {
 if ($LASTEXITCODE -ne 0) {
     throw "DCDC foundation tests failed with exit code $LASTEXITCODE"
 }
+Write-Host "DCDC foundation host tests: PASS"
