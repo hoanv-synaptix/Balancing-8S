@@ -146,17 +146,14 @@ int32_t DCDC_CalculatePa7MaPerRawQ16(
 
 /** @brief Convert the selected BLC cell ADC result to millivolts. */
 uint32_t DCDC_ConvertCellToMv(uint16_t raw,
-                              uint32_t vdda_uv,
-                              const DCDC_AdcCalibration_t *calibration)
+                              uint32_t vdda_uv)
 {
-    /* PLECS signal: selected cell voltage through the BLC measurement route.
-     * This signal belongs to the BLC supervisor, not the fast DCDC PI loops. */
-    if (vdda_uv == 0U || calibration == NULL || !calibration->valid ||
-        calibration->cell_gain_den == 0U) {
+    /* PB0 sees the selected cell through the 0.0866 sense transfer. */
+    if (vdda_uv == 0U) {
         return 0U;
     }
     const uint64_t pin_uv = ((uint64_t)vdda_uv * raw) /
                             DCDC_ADC_RESOLUTION_COUNTS;
-    return (uint32_t)((pin_uv * calibration->cell_gain_num) /
-                      calibration->cell_gain_den / 1000U);
+    return (uint32_t)((pin_uv * DCDC_CELL_SENSE_GAIN_DEN) /
+                      DCDC_CELL_SENSE_GAIN_NUM / 1000U);
 }

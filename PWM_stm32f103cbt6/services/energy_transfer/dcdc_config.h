@@ -87,7 +87,6 @@
 /* Cell sense transfer: Vadc = Vcell * 0.0866. */
 #define DCDC_CELL_SENSE_GAIN_NUM         866U
 #define DCDC_CELL_SENSE_GAIN_DEN         10000U
-#define DCDC_BLC_BALANCE_TIMEOUT_MS      5000UL
 #define DCDC_BLC_CELL_RAW_MIN            0U
 #define DCDC_BLC_CELL_RAW_MAX            4094U
 #define DCDC_BLC_EMPTY_PACK_MAX_RAW      100U
@@ -117,8 +116,6 @@ typedef struct
     /* Optional correction multiplier; the physical PA7 gain is defined above. */
     int32_t current_gain_num;
     int32_t current_gain_den;
-    uint32_t cell_gain_num;
-    uint32_t cell_gain_den;
     uint8_t valid;
 } DCDC_AdcCalibration_t;
 
@@ -189,11 +186,9 @@ int32_t DCDC_CalculatePa7MaPerRawQ16(
  * @brief Convert the selected PB0 BLC measurement to cell voltage.
  * @param raw          PB0 ADC count.
  * @param vdda_uv      Calibrated ADC supply/reference in microvolts.
- * @param calibration Valid cell-sense gain calibration.
  * @return Cell voltage in millivolts; zero for invalid inputs.
  */
 uint32_t DCDC_ConvertCellToMv(uint16_t raw,
-                              uint32_t vdda_uv,
-                              const DCDC_AdcCalibration_t *calibration);
+                              uint32_t vdda_uv);
 
 #endif

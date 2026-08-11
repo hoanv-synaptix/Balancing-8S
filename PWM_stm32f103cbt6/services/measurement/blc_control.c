@@ -9,23 +9,6 @@
 static BLC_Control_t s_control;
 static void enter_fault(void);
 
-static uint16_t adc_raw_to_cell_mv(uint16_t raw)
-{
-    /* adc_get_vdd_uv() is derived at boot from the internal 1.2 V VREFINT.
-     * It is the actual VDDA/full-scale reference of the STM32 ADC. */
-    const uint64_t vdda_uv = adc_get_vdd_uv();
-    const uint64_t numerator = (uint64_t)raw * vdda_uv *
-                               BLC_CELL_SENSE_GAIN_DEN;
-    const uint64_t denominator = (uint64_t)BLC_ADC_MAX_COUNT *
-                                 BLC_CELL_SENSE_GAIN_NUM * 1000u;
-    uint64_t voltage_mv = (numerator + (denominator / 2u)) / denominator;
-
-    if (voltage_mv > UINT16_MAX) {
-        voltage_mv = UINT16_MAX;
-    }
-    return (uint16_t)voltage_mv;
-}
-
 static bool manual_power_off(void)
 {
 #if DCDC_BLC_LEGACY_DIRECT_PWM_ENABLED
@@ -114,7 +97,6 @@ static void finish_cell_scan(void)
 
     s_control.target_index = min_index;
     s_control.max_index = max_index;
-    s_control.target_raw = s_control.min_raw;
     g_bms.cell_voltage_min_mv = s_control.cell_voltage_mv[min_index];
     g_bms.cell_voltage_max_mv = s_control.cell_voltage_mv[max_index];
     g_bms.cell_voltage_diff_mv = (uint16_t)
@@ -139,7 +121,6 @@ void BLC_Control_Init(void)
     s_control.balance_slice_ms = 0u;
     s_control.balance_elapsed_ms = 0u;
     s_control.scan_count = 0u;
-    s_control.scan_index = 0u;
     s_control.target_index = 0u;
     s_control.max_index = 0u;
     s_control.measurement_channel = 0u;
@@ -153,7 +134,6 @@ void BLC_Control_Init(void)
     s_control.min_raw = 0u;
     s_control.max_raw = 0u;
     s_control.delta_raw = 0u;
-    s_control.target_raw = 0u;
     s_control.adc_error_count = 0u;
     s_control.route_error_count = 0u;
 
@@ -175,7 +155,6 @@ bool BLC_Control_RequestScan(void)
     }
 
     s_control.cell_valid_mask = 0u;
-    s_control.scan_index = 0u;
     s_control.scan_active = true;
     s_control.measurement_channel = 1u;
     s_control.pending_measurement_channel = 0u;
@@ -551,7 +530,7 @@ void BLC_Control_Process(uint32_t now_ms)
             if (!s_control.measurement_stop_requested) {
                 const uint8_t index =
                     (uint8_t)(s_control.measurement_channel - 1u);
-                const uint16_t voltage_mv = adc_raw_to_cell_mv(sample);
+                const uint16_t voltage_mv = (uint16_t)DCDC_ConvertCellToMv(sample, adc_get_vdd_uv());
                 s_control.cell_raw[index] = sample;
                 s_control.cell_voltage_mv[index] = voltage_mv;
                 s_control.cell_valid_mask |= (uint8_t)(1u << index);
@@ -796,7 +775,6 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         s_control.cell_valid_mask = 0u;
-        s_control.scan_index = 0u;
         s_control.scan_active = true;
         s_control.measurement_channel = 1u;
         s_control.pending_measurement_channel = 0u;

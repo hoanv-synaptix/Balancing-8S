@@ -41,8 +41,8 @@ extern volatile bool g_dcdc_adc_error;
  *   DMA1 Channel1 in CIRCULAR mode → packed ADC1/ADC2 sample
  *   DMA transfer-complete ISR → publish synchronized U/I pair
  *
- * The cell voltage scan (adc_scan_8cells) temporarily stops the DMA,
- * performs blocking single-channel reads, then resumes.
+ * The selected-cell acquisition path shares the ADC with this monitor and
+ * therefore runs only while the monitor is stopped.
  */
 
 /* Init: configure TIM3 TRGO and circular DMA without enabling conversion. */

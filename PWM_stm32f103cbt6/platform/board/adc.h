@@ -28,7 +28,7 @@ extern DMA_HandleTypeDef hdma_adc1;
  *   DMA scan (non-MUX):
  *     IN6  (PA6) → DCDC voltage sense
  *     IN4  (PA4) → onboard NTC
- *   Per-cell MUX scan (adc_scan_8cells):
+ *   Per-cell MUX scan:
  *     IN8  (PB0) → cell voltage (V_CELL)
  *     IN9  (PB1) → cell resistance (V_RC)
  *     IN5  (PA5) → external NTC bus
@@ -65,11 +65,9 @@ bool adc_ntc_mux_is_busy(void);
 /* Scan all 8 cells sequentially via HC595 MUX.
  * Blocking call (~5ms total). Per cell reads: V_CELL, V_RC, NTC.
  * Stores raw ADC values into g_bms. */
-void adc_scan_8cells(void);
 
 /* Read the currently selected cell route on ADC1_IN8 (PB0).
  * The caller owns cell selection through the BLC route service. */
-bool adc_read_selected_cell_raw(uint16_t *raw_value);
 
 typedef enum
 {

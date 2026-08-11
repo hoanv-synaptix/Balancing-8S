@@ -25,8 +25,6 @@ static void test_config_and_conversion(void)
         .current_offset_raw = 100,
         .current_gain_num = 1,
         .current_gain_den = 1,
-        .cell_gain_num = 1U,
-        .cell_gain_den = 1U,
         .valid = 1U
     };
 
@@ -42,7 +40,7 @@ static void test_config_and_conversion(void)
     assert(DCDC_ConvertVrefToVddaUv(1500U) == 3276000UL);
     assert(DCDC_ConvertPa6ToVoutMv(2048U, 3300000UL) > 25000UL);
     assert(DCDC_ConvertPa7ToCurrentMa(110U, 3300000UL, &calibration) == 25);
-    assert(DCDC_ConvertCellToMv(4095U, 3300000UL, &calibration) == 3300U);
+    assert(DCDC_ConvertCellToMv(4095U, 3300000UL) == 38106U);
 }
 
 static void test_pi_limits(void)

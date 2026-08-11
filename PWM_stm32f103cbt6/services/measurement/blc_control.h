@@ -11,14 +11,11 @@
 #define BLC_ADC_SETTLE_MS            DCDC_BLC_ADC_SETTLE_TIME_MS
 #define BLC_ADC_SAMPLE_INTERVAL_MS   DCDC_BLC_ROUTE_STEP_INTERVAL_MS
 #define BLC_INTER_ROUTE_DEADTIME_MS  DCDC_BLC_ROUTE_STEP_INTERVAL_MS
-#define BLC_BALANCE_TIMEOUT_MS       DCDC_BLC_BALANCE_TIMEOUT_MS
 #define BLC_MEASUREMENT_TIMEOUT_MS   500UL
 #define BLC_BALANCE_SLICE_MIN_MS     10UL
 #define BLC_BALANCE_SLICE_MAX_MS     5000UL
 #define BLC_COOLDOWN_MS              BLC_INTER_ROUTE_DEADTIME_MS
 #define BLC_ADC_MAX_COUNT            DCDC_ADC_RESOLUTION_COUNTS
-#define BLC_CELL_SENSE_GAIN_NUM      DCDC_CELL_SENSE_GAIN_NUM
-#define BLC_CELL_SENSE_GAIN_DEN      DCDC_CELL_SENSE_GAIN_DEN
 
 #ifndef BLC_MANUAL_MEASUREMENT_ENABLED
 #define BLC_MANUAL_MEASUREMENT_ENABLED 1
@@ -76,8 +73,6 @@ typedef struct
     uint16_t min_raw;
     uint16_t max_raw;
     uint16_t delta_raw;
-    uint16_t target_raw;
-    uint8_t scan_index;
     uint8_t target_index;
     uint8_t max_index;
     uint8_t measurement_channel;
