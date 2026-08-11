@@ -1,6 +1,7 @@
 #include "blc_uart_control.h"
 
 #include "blc_control.h"
+#include "blc_service.h"
 #include "dcdc_current.h"
 #include "dcdc_power.h"
 #include "dcdc_voltage.h"
@@ -95,6 +96,130 @@ static void process_single_byte(uint8_t byte)
             LOGW("BLC", "UART measurement stop rejected\r\n");
         }
     }
+}
+
+static void print_blc_status(void)
+{
+    const BLC_Control_t *state = BLC_Control_GetState();
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+    DCDC_PowerStatus_t dcdc_status = {0};
+
+    if (state == NULL) {
+        LOGW("BLC", "status unavailable\r\n");
+        return;
+    }
+    (void)DCDC_PowerGetStatus(&dcdc_status);
+    LOGI("BLC", "status state=%u target=%u channel=%u scan=%u valid=0x%02x "
+         "owner=%u logical=0x%04x en=%u min_cell=%u min=%umV "
+         "max_cell=%u max=%umV delta=%umV slice=%lums elapsed=%lums "
+         "scans=%lu dcdc=%u fault=%u duty=%u iref=%ld ilim=%ld "
+         "adc_errors=%lu route_errors=%lu\r\n",
+         (unsigned)state->state,
+         (unsigned)(state->target_index + 1u),
+         (unsigned)state->measurement_channel,
+         (unsigned)state->scan_active,
+         (unsigned)state->cell_valid_mask,
+         (unsigned)(route != NULL ? BLC_GetOwner(route) : BLC_OWNER_NONE),
+         (unsigned)(route != NULL ? BLC_GetLogicalOutput(route) : 0u),
+         (unsigned)((route != NULL &&
+                     (BLC_GetLogicalOutput(route) & BLC_BIT_EN) != 0u)),
+         (unsigned)(state->target_index + 1u),
+         (unsigned)((state->cell_valid_mask &
+                     (uint8_t)(1u << state->target_index))
+                        ? state->cell_voltage_mv[state->target_index] : 0u),
+         (unsigned)(state->max_index + 1u),
+         (unsigned)((state->cell_valid_mask &
+                     (uint8_t)(1u << state->max_index))
+                        ? state->cell_voltage_mv[state->max_index] : 0u),
+         (unsigned)g_bms.cell_voltage_diff_mv,
+         (unsigned long)state->balance_slice_ms,
+         (unsigned long)state->balance_elapsed_ms,
+         (unsigned long)state->scan_count,
+         (unsigned)dcdc_status.state,
+         (unsigned)dcdc_status.fault,
+         (unsigned)dcdc_status.duty_permille,
+         (long)dcdc_status.current_reference_ma,
+         (long)dcdc_status.current_reference_limit_ma,
+         (unsigned long)state->adc_error_count,
+         (unsigned long)state->route_error_count);
+}
+
+static void process_blc_command(char *line)
+{
+    char *cursor = line;
+    char *root = next_token(&cursor);
+    char *command = next_token(&cursor);
+    char *value;
+    uint32_t parsed;
+
+    if (root == NULL || command == NULL || strcmp(root, "BLC") != 0) {
+        LOGW("BLC", "invalid command\r\n");
+        return;
+    }
+
+    if (strcmp(command, "SCAN") == 0 && next_token(&cursor) == NULL) {
+        LOGI("BLC", "scan %s\r\n",
+             BLC_Control_RequestScan() ? "accepted" : "rejected");
+        return;
+    }
+
+    if (strcmp(command, "MEASURE") == 0) {
+        value = next_token(&cursor);
+        if (value != NULL && strcmp(value, "STOP") == 0 &&
+            next_token(&cursor) == NULL) {
+            LOGI("BLC", "measurement stop %s\r\n",
+                 BLC_Control_RequestMeasurementStop() ?
+                 "accepted" : "rejected");
+            return;
+        }
+        if (value != NULL && next_token(&cursor) == NULL &&
+            parse_uint32(value, &parsed) && parsed >= 1u && parsed <= 8u) {
+            LOGI("BLC", "measurement cell=%lu %s\r\n",
+                 (unsigned long)parsed,
+                 BLC_Control_RequestMeasurementCell((uint8_t)parsed) ?
+                 "accepted" : "rejected");
+            return;
+        }
+    }
+
+    if (strcmp(command, "BALANCE") == 0) {
+        value = next_token(&cursor);
+        if (value != NULL && strcmp(value, "START") == 0) {
+            value = next_token(&cursor);
+            if (value != NULL && next_token(&cursor) == NULL &&
+                parse_uint32(value, &parsed)) {
+                LOGI("BLC", "balance start slice=%lums %s\r\n",
+                     (unsigned long)parsed,
+                     BLC_Control_RequestBalanceStart(parsed) ?
+                     "accepted" : "rejected");
+                return;
+            }
+        } else if (value != NULL && strcmp(value, "STOP") == 0 &&
+                   next_token(&cursor) == NULL) {
+            LOGI("BLC", "balance stop %s\r\n",
+                 BLC_Control_RequestBalanceStop() ? "accepted" : "rejected");
+            return;
+        }
+    }
+
+    if (strcmp(command, "STOP") == 0 && next_token(&cursor) == NULL) {
+        LOGI("BLC", "stop %s\r\n",
+             BLC_Control_RequestMeasurementStop() ? "accepted" : "rejected");
+        return;
+    }
+
+    if (strcmp(command, "STATUS") == 0 && next_token(&cursor) == NULL) {
+        print_blc_status();
+        return;
+    }
+
+    if (strcmp(command, "HELP") == 0 && next_token(&cursor) == NULL) {
+        LOGI("BLC", "SCAN; STATUS; BALANCE START <10..5000ms>; "
+             "BALANCE STOP; MEASURE <1..8>; MEASURE STOP; STOP\r\n");
+        return;
+    }
+
+    LOGW("BLC", "invalid command\r\n");
 }
 
 static bool update_dcdc_config(const char *name, const char *value)
@@ -227,6 +352,11 @@ static void process_dcdc_open_start(char *cursor)
     uint32_t ocp_ma;
     DCDC_RuntimeConfig_t config;
 
+    if (BLC_Control_GetState()->balance_active) {
+        LOGW("DCDC", "OPEN_START rejected: BLC balance owns power stage\r\n");
+        return;
+    }
+
     if (duty_text == NULL || ovp_text == NULL || ocp_text == NULL ||
         next_token(&cursor) != NULL || !parse_uint32(duty_text, &duty) ||
         !parse_uint32(ovp_text, &ovp_mv) ||
@@ -312,6 +442,8 @@ static void print_dcdc_trace_sample(void)
     const bool has_config = DCDC_PowerGetConfig(&config);
     const bool has_current = dcdc_current_get_sample(&current_sample);
     const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
+    const BLC_Control_t *blc = BLC_Control_GetState();
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
     const int32_t iref = has_status ? status.current_reference_ma : 0;
     const int32_t vset = has_config ? config.voltage_setpoint_mv : 0;
     const int32_t iout = has_current ? current_sample.current_ma : 0;
@@ -350,6 +482,61 @@ static void print_dcdc_trace_sample(void)
     (void)snprintf(line, sizeof(line), ">ctrl_fault:%u\r\n",
                    (unsigned)(has_status ? status.fault : 0U));
     (void)logger_write(line);
+    if (blc != NULL) {
+        for (uint8_t index = 0u; index < BLC_CONTROL_CELL_COUNT; index++) {
+            (void)snprintf(line, sizeof(line), ">cell_%u_mv:%u\r\n",
+                           (unsigned)(index + 1u),
+                           (unsigned)((blc->cell_valid_mask &
+                                       (uint8_t)(1u << index))
+                                          ? blc->cell_voltage_mv[index] : 0u));
+            (void)logger_write(line);
+        }
+        (void)snprintf(line, sizeof(line), ">cell_valid_mask:%u\r\n",
+                       (unsigned)blc->cell_valid_mask);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">cell_min_mv:%u\r\n",
+                       (unsigned)((blc->cell_valid_mask == 0xFFu)
+                                      ? blc->cell_voltage_mv[blc->target_index]
+                                      : 0u));
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">cell_max_mv:%u\r\n",
+                       (unsigned)((blc->cell_valid_mask == 0xFFu)
+                                      ? blc->cell_voltage_mv[blc->max_index]
+                                      : 0u));
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">cell_delta_raw:%u\r\n",
+                       (unsigned)blc->delta_raw);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">cell_delta_mv:%u\r\n",
+                       (unsigned)g_bms.cell_voltage_diff_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">cell_target:%u\r\n",
+                       (unsigned)(blc->target_index + 1u));
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">blc_state:%u\r\n",
+                       (unsigned)blc->state);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">blc_route_owner:%u\r\n",
+                       (unsigned)(route != NULL ? BLC_GetOwner(route) : 0u));
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">blc_en:%u\r\n",
+                       (unsigned)(route != NULL &&
+                                  (BLC_GetLogicalOutput(route) &
+                                   BLC_BIT_EN) != 0u));
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">blc_elapsed_ms:%lu\r\n",
+                       (unsigned long)blc->balance_elapsed_ms);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">blc_scan_count:%lu\r\n",
+                       (unsigned long)blc->scan_count);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">dcdc_state:%u\r\n",
+                       (unsigned)(has_status ? status.state : 0u));
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">dcdc_fault:%u\r\n",
+                       (unsigned)(has_status ? status.fault : 0u));
+        (void)logger_write(line);
+    }
 }
 
 static void process_dcdc_trace(char *command, char *cursor)
@@ -487,6 +674,13 @@ static void process_dcdc_command(char *line)
         return;
     }
     name = next_token(&cursor);
+    if (BLC_Control_GetState()->balance_active && name != NULL &&
+        (strcmp(name, "SETUP") == 0 || strcmp(name, "CAL") == 0 ||
+         strcmp(name, "OPEN_START") == 0 || strcmp(name, "MODE") == 0 ||
+         strcmp(name, "DEFAULT") == 0)) {
+        LOGW("DCDC", "command rejected: BLC balance owns power stage\r\n");
+        return;
+    }
     if (name != NULL && strcmp(name, "SETUP") == 0) {
         process_dcdc_setup(cursor);
         return;
@@ -511,11 +705,20 @@ static void process_dcdc_command(char *line)
     }
 
     if (strcmp(name, "START") == 0 && value == NULL) {
-        LOGI("DCDC", "start %s\r\n",
-             DCDC_PowerRequestStart() ? "accepted" : "rejected");
+        if (BLC_Control_GetState()->balance_active) {
+            LOGW("DCDC", "START rejected: BLC balance owns power stage\r\n");
+        } else {
+            LOGI("DCDC", "start %s\r\n",
+                 DCDC_PowerRequestStart() ? "accepted" : "rejected");
+        }
     } else if (strcmp(name, "STOP") == 0 && value == NULL) {
-        LOGI("DCDC", "stop %s\r\n",
-             DCDC_PowerRequestStop() ? "accepted" : "rejected");
+        if (BLC_Control_GetState()->balance_active) {
+            LOGI("DCDC", "stop delegated to BLC balance %s\r\n",
+                 BLC_Control_RequestBalanceStop() ? "accepted" : "rejected");
+        } else {
+            LOGI("DCDC", "stop %s\r\n",
+                 DCDC_PowerRequestStop() ? "accepted" : "rejected");
+        }
     } else if (strcmp(name, "DEFAULT") == 0 && value == NULL) {
         DCDC_RuntimeConfig_t config;
         DCDC_ConfigReset(&config);
@@ -599,6 +802,8 @@ static void finish_command(void)
     uppercase_command();
     if (strncmp((char *)s_command, "DCDC", 4U) == 0) {
         process_dcdc_command((char *)s_command);
+    } else if (strncmp((char *)s_command, "BLC", 3U) == 0) {
+        process_blc_command((char *)s_command);
     } else {
         process_power_command((char *)s_command);
     }

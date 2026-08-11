@@ -9,31 +9,132 @@ Invalid commands are rejected and do not modify the active configuration.
 Runtime configuration is stored in RAM only and returns to defaults after MCU
 reset.
 
-## BLC cell measurement
+## Quick command reference
+
+### Recommended commissioning flow
+
+For a complete PACK → CELL balance session, use this order:
 
 ```text
-1 ... 8
+DCDC SETUP CC_CV <VSET_MV> <IMAX_MA> <OVP_MV> <OCP_MA> <KP_I> <KI_I> <KP_V> <KI_V>
+BLC SCAN
+BLC STATUS
+BLC BALANCE START <SLICE_MS>
+BLC BALANCE STOP
 ```
 
-Requests one measurement channel:
+Example:
 
 ```text
-1 -> Cell0-Cell1
-2 -> Cell1-Cell2
-...
-8 -> Cell7-Cell8
+DCDC SETUP CC_CV 6000 1000 15000 3000 500 200 350 80000
+BLC SCAN
+BLC BALANCE START 1000
 ```
 
-Only one channel may own the route at a time. The route remains held after the
-ADC sample until the stop command is received:
+Do not send `DCDC START` before `BLC BALANCE START`. The BLC controller first
+selects the HC595 route and turns `EN` on, then starts DCDC PWM at duty zero.
+When the slice ends, it stops PWM, waits for DCDC to become idle, turns `EN`
+off, clears the route, and scans the cells again.
+
+### All supported commands
+
+| Command | Purpose |
+| --- | --- |
+| `DCDC SETUP CC ...` | Configure current-control mode and select `CC`. |
+| `DCDC SETUP CC_CV ...` | Configure cascade mode and select `CC_CV`. |
+| `DCDC CAL CURRENT ...` | Set PA7 offset/current correction while idle. |
+| `DCDC OPEN_START ...` | Commissioning-only open-loop start with protection. |
+| `DCDC START` | Start DCDC directly; do not use during auto-balance. |
+| `DCDC STOP` | Stop DCDC; delegates to BLC stop during auto-balance. |
+| `DCDC STATUS` | Print status and toggle periodic 1-second status. |
+| `DCDC STATUS 0` | Disable periodic status. |
+| `DCDC STATUS 1` | Enable periodic status and print one sample. |
+| `DCDC TRACE ON [HZ]` | Enable Teleplot trace, default 20 Hz. |
+| `DCDC TRACE OFF` | Disable Teleplot trace. |
+| `DCDC TRACE STATUS` | Show Teleplot trace state and rate. |
+| `DCDC MODE OPEN\|CC\|CC_CV` | Change mode while DCDC is idle. |
+| `DCDC DUTY_PERMILLE <value>` | Set open-loop duty while idle. |
+| `DCDC ISET_MA <value>` | Set CC current while idle. |
+| `DCDC VSET_MV <value>` | Set voltage target while idle. |
+| `DCDC IMAX_MA <value>` | Set maximum CV current reference while idle. |
+| `DCDC KP_I <value>` / `DCDC KI_I <value>` | Change current PI gain while idle. |
+| `DCDC KP_V <value>` / `DCDC KI_V <value>` | Change voltage PI gain while idle. |
+| `DCDC DEFAULT` | Restore compile-time DCDC defaults while idle. |
+| `DCDC HELP` | Print DCDC command summary. |
+| `BLC SCAN` | Measure Cell 1..8 sequentially. |
+| `BLC STATUS` | Print BLC, cell, route, and DCDC balance status. |
+| `BLC BALANCE START <10..5000>` | Start a timed PACK → CELL balance slice in ms. |
+| `BLC BALANCE STOP` | Stop the current balance slice safely. |
+| `BLC MEASURE <1..8>` | Measure and hold one selected cell route. |
+| `BLC MEASURE STOP` | Clear a manually selected measurement route. |
+| `BLC STOP` | Alias for stopping measurement or balance. |
+| `BLC HELP` | Print BLC command summary. |
+| `EN <0\|1>` | Legacy manual route enable; not allowed during auto-balance. |
+| `PWM <0\|1>` | Legacy manual PWM control; not allowed during auto-balance. |
+| `1`..`8` | Legacy shorthand for `BLC MEASURE 1`..`8`. |
+| `0` | Legacy shorthand for `BLC MEASURE STOP`. |
+
+Commands are case-insensitive. Terminate every command with `CRLF`.
+
+## BLC operation recipes
+
+### Measure one cell manually
 
 ```text
+BLC MEASURE 3
+BLC STATUS
+BLC MEASURE STOP
+```
+
+Equivalent shorthand:
+
+```text
+3
 0
 ```
 
-The stop command clears the HC595 route and returns BLC to idle. If DCDC is
-running, BLC first requests a measurement gap; PWM must be off before ADC1 is
-assigned to PB0.
+The selected route is passive during measurement: `EN` is not asserted. The
+ADC selects PB0, takes eight samples, averages them, converts raw ADC to mV
+using calibrated VDDA and the cell sense gain, then holds the route until the
+stop command.
+
+### Scan all cells
+
+```text
+BLC SCAN
+BLC STATUS
+```
+
+The scan invalidates the old `cell_valid_mask`, measures Cell 1 through Cell
+8, and only then calculates min/max/delta. A complete result is valid when:
+
+```text
+cell_valid_mask = 0xFF
+```
+
+### Start and stop automatic balance
+
+```text
+BLC SCAN
+BLC BALANCE START 1000
+BLC STATUS
+BLC BALANCE STOP
+```
+
+The balance command does not accept a current parameter. Current is produced
+by DCDC CC/CV: the voltage PI creates `Iref`, the active `IMAX_MA` limits it,
+and the current PI controls the actual current.
+
+The automatic sequence is:
+
+```text
+HC595 route → EN ON → DCDC PWM start → CC/CV soft-start
+→ slice timeout → DCDC PWM OFF → EN OFF → route clear → rescan
+```
+
+If the new scan still has `delta > DELTA_THRESHOLD`, the lowest cell is
+selected again for the next slice. If the delta is within the threshold, the
+balance session completes.
 
 ## Grouped DCDC setup commands
 
@@ -215,6 +316,26 @@ The prefixes group related signals in the Teleplot variable list:
 >ctrl_mode:<number>
 >ctrl_state:<number>
 >ctrl_fault:<number>
+>cell_1_mv:<mV>
+>cell_2_mv:<mV>
+>cell_3_mv:<mV>
+>cell_4_mv:<mV>
+>cell_5_mv:<mV>
+>cell_6_mv:<mV>
+>cell_7_mv:<mV>
+>cell_8_mv:<mV>
+>cell_valid_mask:<number>
+>cell_min_mv:<mV>
+>cell_max_mv:<mV>
+>cell_delta_mv:<mV>
+>cell_target:<1..8>
+>blc_state:<number>
+>blc_route_owner:<number>
+>blc_en:<0|1>
+>blc_elapsed_ms:<ms>
+>blc_scan_count:<number>
+>dcdc_state:<number>
+>dcdc_fault:<number>
 ```
 
 `cc_error` is `cc_iref - cc_iout` and `cv_error` is `cv_vset - cv_vout`.

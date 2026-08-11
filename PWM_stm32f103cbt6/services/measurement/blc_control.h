@@ -12,6 +12,10 @@
 #define BLC_ADC_SAMPLE_INTERVAL_MS   DCDC_BLC_ROUTE_STEP_INTERVAL_MS
 #define BLC_INTER_ROUTE_DEADTIME_MS  DCDC_BLC_ROUTE_STEP_INTERVAL_MS
 #define BLC_BALANCE_TIMEOUT_MS       DCDC_BLC_BALANCE_TIMEOUT_MS
+#define BLC_MEASUREMENT_TIMEOUT_MS   500UL
+#define BLC_BALANCE_SLICE_MIN_MS     10UL
+#define BLC_BALANCE_SLICE_MAX_MS     5000UL
+#define BLC_COOLDOWN_MS              BLC_INTER_ROUTE_DEADTIME_MS
 #define BLC_ADC_MAX_COUNT            DCDC_ADC_RESOLUTION_COUNTS
 #define BLC_CELL_SENSE_GAIN_NUM      DCDC_CELL_SENSE_GAIN_NUM
 #define BLC_CELL_SENSE_GAIN_DEN      DCDC_CELL_SENSE_GAIN_DEN
@@ -47,6 +51,14 @@ typedef enum
     BLC_CONTROL_MEAS_HOLD,
     BLC_CONTROL_MEAS_CLEAR,
     BLC_CONTROL_MEAS_WAIT_IDLE,
+    BLC_CONTROL_BALANCE_ROUTE_START,
+    BLC_CONTROL_BALANCE_WAIT_ROUTE,
+    BLC_CONTROL_BALANCE_RUN,
+    BLC_CONTROL_BALANCE_POWER_STOP,
+    BLC_CONTROL_BALANCE_WAIT_POWER_OFF,
+    BLC_CONTROL_BALANCE_ROUTE_STOP,
+    BLC_CONTROL_BALANCE_COOLDOWN,
+    BLC_CONTROL_BALANCE_COMPLETE,
     BLC_CONTROL_FAULT
 } BLC_ControlState_t;
 
@@ -55,8 +67,12 @@ typedef struct
     BLC_ControlState_t state;
     uint32_t state_started_ms;
     uint32_t balance_started_ms;
+    uint32_t balance_slice_ms;
+    uint32_t balance_elapsed_ms;
+    uint32_t scan_count;
     uint16_t cell_raw[BLC_CONTROL_CELL_COUNT];
     uint16_t cell_voltage_mv[BLC_CONTROL_CELL_COUNT];
+    uint8_t cell_valid_mask;
     uint16_t min_raw;
     uint16_t max_raw;
     uint16_t delta_raw;
@@ -68,14 +84,21 @@ typedef struct
     uint8_t pending_measurement_channel;
     uint32_t adc_next_sample_ms;
     bool measurement_stop_requested;
+    bool scan_active;
+    bool balance_active;
+    bool balance_stop_requested;
     bool waiting_power_safe;
     uint32_t adc_error_count;
+    uint32_t route_error_count;
 } BLC_Control_t;
 
 void BLC_Control_Init(void);
 void BLC_Control_Process(uint32_t now_ms);
 bool BLC_Control_RequestMeasurementCell(uint8_t channel);
 bool BLC_Control_RequestMeasurementStop(void);
+bool BLC_Control_RequestScan(void);
+bool BLC_Control_RequestBalanceStart(uint32_t slice_ms);
+bool BLC_Control_RequestBalanceStop(void);
 bool BLC_Control_RequestEnable(bool enable);
 bool BLC_Control_RequestPwm(bool enable);
 const BLC_Control_t *BLC_Control_GetState(void);

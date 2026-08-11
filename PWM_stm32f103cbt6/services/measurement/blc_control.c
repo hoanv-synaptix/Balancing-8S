@@ -65,6 +65,16 @@ static bool service_faulted(void)
            (BLC_GetFaultReason(route) != BLC_FAULT_NONE);
 }
 
+static uint8_t full_cell_mask(void)
+{
+    return (uint8_t)((1u << BLC_CONTROL_CELL_COUNT) - 1u);
+}
+
+static bool cell_scan_valid(void)
+{
+    return s_control.cell_valid_mask == full_cell_mask();
+}
+
 static void enter_fault(void)
 {
     if (s_control.state == BLC_CONTROL_FAULT) {
@@ -75,9 +85,50 @@ static void enter_fault(void)
     s_control.state = BLC_CONTROL_FAULT;
     s_control.measurement_stop_requested = false;
     s_control.waiting_power_safe = false;
+    s_control.scan_active = false;
+    s_control.balance_active = false;
+    s_control.balance_stop_requested = false;
     LOGE("BLC", "control fault adc_errors=%lu state=%u\r\n",
          (unsigned long)s_control.adc_error_count,
          (unsigned)s_control.state);
+}
+
+static void finish_cell_scan(void)
+{
+    uint8_t min_index = 0u;
+    uint8_t max_index = 0u;
+
+    if (!cell_scan_valid()) {
+        return;
+    }
+
+    if (!BLC_Control_EvaluateRaw(s_control.cell_raw,
+                                 &s_control.min_raw,
+                                 &s_control.max_raw,
+                                 &s_control.delta_raw,
+                                 &min_index,
+                                 &max_index)) {
+        enter_fault();
+        return;
+    }
+
+    s_control.target_index = min_index;
+    s_control.max_index = max_index;
+    s_control.target_raw = s_control.min_raw;
+    g_bms.cell_voltage_min_mv = s_control.cell_voltage_mv[min_index];
+    g_bms.cell_voltage_max_mv = s_control.cell_voltage_mv[max_index];
+    g_bms.cell_voltage_diff_mv = (uint16_t)
+        (g_bms.cell_voltage_max_mv - g_bms.cell_voltage_min_mv);
+    g_bms.cell_max_idx = max_index;
+
+    LOGI("BLC", "scan complete valid=0x%02x min_cell=%u min=%umV "
+         "max_cell=%u max=%umV delta=%umV\r\n",
+         (unsigned)s_control.cell_valid_mask,
+         (unsigned)(min_index + 1u),
+         (unsigned)s_control.cell_voltage_mv[min_index],
+         (unsigned)(max_index + 1u),
+         (unsigned)s_control.cell_voltage_mv[max_index],
+         (unsigned)g_bms.cell_voltage_diff_mv);
 }
 
 void BLC_Control_Init(void)
@@ -85,6 +136,9 @@ void BLC_Control_Init(void)
     s_control.state = BLC_CONTROL_MEAS_IDLE;
     s_control.state_started_ms = HAL_GetTick();
     s_control.balance_started_ms = 0u;
+    s_control.balance_slice_ms = 0u;
+    s_control.balance_elapsed_ms = 0u;
+    s_control.scan_count = 0u;
     s_control.scan_index = 0u;
     s_control.target_index = 0u;
     s_control.max_index = 0u;
@@ -92,16 +146,98 @@ void BLC_Control_Init(void)
     s_control.pending_measurement_channel = 0u;
     s_control.adc_next_sample_ms = 0u;
     s_control.measurement_stop_requested = false;
+    s_control.scan_active = false;
+    s_control.balance_active = false;
+    s_control.balance_stop_requested = false;
+    s_control.cell_valid_mask = 0u;
     s_control.min_raw = 0u;
     s_control.max_raw = 0u;
     s_control.delta_raw = 0u;
     s_control.target_raw = 0u;
     s_control.adc_error_count = 0u;
+    s_control.route_error_count = 0u;
 
     for (uint8_t i = 0u; i < BLC_CONTROL_CELL_COUNT; i++) {
         s_control.cell_raw[i] = 0u;
         s_control.cell_voltage_mv[i] = 0u;
     }
+}
+
+bool BLC_Control_RequestScan(void)
+{
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+
+    if (s_control.state == BLC_CONTROL_FAULT || route == NULL ||
+        s_control.balance_active ||
+        s_control.state != BLC_CONTROL_MEAS_IDLE ||
+        BLC_GetOwner(route) != BLC_OWNER_NONE || !BLC_IsIdle(route)) {
+        return false;
+    }
+
+    s_control.cell_valid_mask = 0u;
+    s_control.scan_index = 0u;
+    s_control.scan_active = true;
+    s_control.measurement_channel = 1u;
+    s_control.pending_measurement_channel = 0u;
+    s_control.measurement_stop_requested = false;
+
+    if (!DCDC_PowerIsSafeToMeasure()) {
+        if (!DCDC_PowerRequestMeasurementGap()) {
+            s_control.scan_active = false;
+            return false;
+        }
+        s_control.pending_measurement_channel = 1u;
+        s_control.waiting_power_safe = true;
+        return true;
+    }
+
+    s_control.waiting_power_safe = false;
+    s_control.state_started_ms = HAL_GetTick();
+    s_control.state = BLC_CONTROL_MEAS_SELECT;
+    return true;
+}
+
+bool BLC_Control_RequestBalanceStart(uint32_t slice_ms)
+{
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+    DCDC_PowerStatus_t dcdc_status;
+
+    if (slice_ms < BLC_BALANCE_SLICE_MIN_MS ||
+        slice_ms > BLC_BALANCE_SLICE_MAX_MS ||
+        route == NULL || s_control.state != BLC_CONTROL_MEAS_IDLE ||
+        s_control.balance_active || !cell_scan_valid() ||
+        !DCDC_PowerGetStatus(&dcdc_status) ||
+        dcdc_status.state != DCDC_STATE_IDLE ||
+        dcdc_status.mode != DCDC_MODE_CC_CV ||
+        BLC_GetOwner(route) != BLC_OWNER_NONE || !BLC_IsIdle(route)) {
+        return false;
+    }
+
+    if (s_control.max_raw <= BLC_EMPTY_PACK_MAX_RAW ||
+        s_control.delta_raw <= BLC_DELTA_THRESHOLD_RAW) {
+        return false;
+    }
+
+    s_control.balance_active = true;
+    s_control.balance_stop_requested = false;
+    s_control.balance_slice_ms = slice_ms;
+    s_control.balance_elapsed_ms = 0u;
+    s_control.state_started_ms = HAL_GetTick();
+    s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
+    LOGI("BLC", "balance start target_cell=%u delta_raw=%u slice_ms=%lu\r\n",
+         (unsigned)(s_control.target_index + 1u),
+         (unsigned)s_control.delta_raw,
+         (unsigned long)slice_ms);
+    return true;
+}
+
+bool BLC_Control_RequestBalanceStop(void)
+{
+    if (!s_control.balance_active) {
+        return false;
+    }
+    s_control.balance_stop_requested = true;
+    return true;
 }
 
 bool BLC_Control_RequestMeasurementCell(uint8_t channel)
@@ -112,7 +248,8 @@ bool BLC_Control_RequestMeasurementCell(uint8_t channel)
         return false;
     }
 
-    if (s_control.state == BLC_CONTROL_FAULT || route == NULL) {
+    if (s_control.state == BLC_CONTROL_FAULT || route == NULL ||
+        s_control.balance_active) {
         return false;
     }
 
@@ -164,6 +301,10 @@ bool BLC_Control_RequestMeasurementStop(void)
         return false;
     }
 
+    if (s_control.balance_active) {
+        return BLC_Control_RequestBalanceStop();
+    }
+
     if (!DCDC_PowerIsSafeToMeasure()) {
         (void)DCDC_PowerRequestMeasurementGap();
     }
@@ -196,7 +337,8 @@ bool BLC_Control_RequestEnable(bool enable)
     BLC_Result_t result;
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
 
-    if (s_control.state == BLC_CONTROL_FAULT || route == NULL) {
+    if (s_control.state == BLC_CONTROL_FAULT || route == NULL ||
+        s_control.balance_active) {
         return false;
     }
 
@@ -222,7 +364,8 @@ bool BLC_Control_RequestPwm(bool enable)
     BLC_Result_t result;
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
 
-    if (s_control.state == BLC_CONTROL_FAULT || route == NULL) {
+    if (s_control.state == BLC_CONTROL_FAULT || route == NULL ||
+        s_control.balance_active) {
         return false;
     }
 
@@ -260,6 +403,18 @@ void BLC_Control_Process(uint32_t now_ms)
     }
 
     if (s_control.state == BLC_CONTROL_FAULT) {
+        return;
+    }
+
+    if (s_control.state != BLC_CONTROL_MEAS_IDLE &&
+        s_control.state != BLC_CONTROL_MEAS_HOLD &&
+        s_control.state < BLC_CONTROL_BALANCE_ROUTE_START &&
+        elapsed(now_ms, s_control.state_started_ms,
+                BLC_MEASUREMENT_TIMEOUT_MS)) {
+        LOGE("BLC", "measurement timeout state=%u channel=%u\r\n",
+             (unsigned)s_control.state,
+             (unsigned)s_control.measurement_channel);
+        enter_fault();
         return;
     }
 
@@ -360,6 +515,7 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         s_control.adc_next_sample_ms = now_ms;
+        s_control.state_started_ms = now_ms;
         s_control.state = BLC_CONTROL_MEAS_SAMPLE;
         break;
 
@@ -398,6 +554,7 @@ void BLC_Control_Process(uint32_t now_ms)
                 const uint16_t voltage_mv = adc_raw_to_cell_mv(sample);
                 s_control.cell_raw[index] = sample;
                 s_control.cell_voltage_mv[index] = voltage_mv;
+                s_control.cell_valid_mask |= (uint8_t)(1u << index);
                 g_bms.adc_cell_voltage[index] = sample;
                 g_bms.cell_voltage_mv[index] = voltage_mv;
                 LOGI("BLC", "sample channel=%u raw=%u vdda=%lumV voltage=%umV route=0x%04x\r\n",
@@ -406,12 +563,24 @@ void BLC_Control_Process(uint32_t now_ms)
                      (unsigned long)(adc_get_vdd_uv() / 1000u),
                      (unsigned)voltage_mv,
                      (unsigned)BLC_GetLogicalOutput(route));
-                LOGI("BLC", "measurement hold channel=%u; send UART 0 to clear\r\n",
-                     (unsigned)s_control.measurement_channel);
+                if (s_control.scan_active) {
+                    if (s_control.measurement_channel <
+                        BLC_CONTROL_CELL_COUNT) {
+                        s_control.pending_measurement_channel =
+                            (uint8_t)(s_control.measurement_channel + 1u);
+                    }
+                } else {
+                    LOGI("BLC", "measurement hold channel=%u; send UART 0 "
+                         "to clear\r\n",
+                         (unsigned)s_control.measurement_channel);
+                }
             }
-            /* Keep the selected route active after the one-shot ADC sample.
-             * The route is intentionally cleared only after UART '0'. */
-            s_control.state = BLC_CONTROL_MEAS_HOLD;
+            /* Manual measurement holds the passive route. Automated scan
+             * always clears it before selecting the next cell. */
+            s_control.state = s_control.scan_active ||
+                              s_control.pending_measurement_channel != 0u
+                              ? BLC_CONTROL_MEAS_CLEAR
+                              : BLC_CONTROL_MEAS_HOLD;
         }
         break;
 
@@ -474,8 +643,176 @@ void BLC_Control_Process(uint32_t now_ms)
                      (unsigned)pending_channel);
             } else {
                 s_control.state = BLC_CONTROL_MEAS_IDLE;
+                if (!s_control.scan_active &&
+                    s_control.cell_valid_mask ==
+                    (uint8_t)((1u << BLC_CONTROL_CELL_COUNT) - 1u)) {
+                    finish_cell_scan();
+                }
+                if (s_control.scan_active && cell_scan_valid()) {
+                    s_control.scan_active = false;
+                    s_control.scan_count++;
+                    finish_cell_scan();
+                    if (s_control.balance_active) {
+                        if (s_control.balance_stop_requested ||
+                            s_control.max_raw <= BLC_EMPTY_PACK_MAX_RAW ||
+                            s_control.delta_raw <= BLC_DELTA_THRESHOLD_RAW) {
+                            s_control.balance_active = false;
+                            s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+                        } else {
+                            s_control.state =
+                                BLC_CONTROL_BALANCE_ROUTE_START;
+                        }
+                    }
+                }
             }
         }
+        break;
+
+    case BLC_CONTROL_BALANCE_ROUTE_START:
+        if (s_control.balance_stop_requested) {
+            s_control.balance_active = false;
+            s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+            break;
+        }
+        if (BLC_GetOwner(route) != BLC_OWNER_NONE || !BLC_IsIdle(route)) {
+            break;
+        }
+        {
+            const BLC_Result_t result = BLC_Service_StartCell(
+                (uint8_t)(s_control.target_index + 1u));
+            if (result == BLC_BUSY) {
+                break;
+            }
+            if (result != BLC_OK) {
+                s_control.route_error_count++;
+                enter_fault();
+                break;
+            }
+        }
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_WAIT_ROUTE;
+        LOGI("BLC", "balance route start cell=%u\r\n",
+             (unsigned)(s_control.target_index + 1u));
+        break;
+
+    case BLC_CONTROL_BALANCE_WAIT_ROUTE:
+        if (service_faulted()) {
+            s_control.route_error_count++;
+            enter_fault();
+            break;
+        }
+        if (s_control.balance_stop_requested) {
+            s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
+            break;
+        }
+        if (!BLC_IsReadyForPwm(route) ||
+            (BLC_GetLogicalOutput(route) & BLC_BIT_EN) == 0u) {
+            break;
+        }
+        if (!DCDC_PowerRequestStart()) {
+            enter_fault();
+            break;
+        }
+        s_control.balance_started_ms = now_ms;
+        s_control.balance_elapsed_ms = 0u;
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_RUN;
+        LOGI("BLC", "balance PWM start cell=%u\r\n",
+             (unsigned)(s_control.target_index + 1u));
+        break;
+
+    case BLC_CONTROL_BALANCE_RUN:
+        {
+            DCDC_PowerStatus_t dcdc_status;
+            if (!DCDC_PowerGetStatus(&dcdc_status)) {
+                enter_fault();
+                break;
+            }
+            s_control.balance_elapsed_ms = now_ms -
+                                           s_control.balance_started_ms;
+            if (dcdc_status.state == DCDC_STATE_FAULT) {
+                enter_fault();
+                break;
+            }
+            if (s_control.balance_stop_requested ||
+                s_control.balance_elapsed_ms >= s_control.balance_slice_ms) {
+                s_control.state = BLC_CONTROL_BALANCE_POWER_STOP;
+            }
+        }
+        break;
+
+    case BLC_CONTROL_BALANCE_POWER_STOP:
+        if (!DCDC_PowerRequestStop()) {
+            enter_fault();
+            break;
+        }
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_WAIT_POWER_OFF;
+        break;
+
+    case BLC_CONTROL_BALANCE_WAIT_POWER_OFF:
+        if (!DCDC_PowerIsSafeToMeasure()) {
+            if (elapsed(now_ms, s_control.state_started_ms,
+                        DCDC_STOP_TIMEOUT_MS)) {
+                enter_fault();
+            }
+            break;
+        }
+        s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
+        s_control.state_started_ms = now_ms;
+        break;
+
+    case BLC_CONTROL_BALANCE_ROUTE_STOP:
+        {
+            const BLC_Result_t result = BLC_Service_Stop();
+            if (result == BLC_BUSY) {
+                break;
+            }
+            if (result != BLC_OK) {
+                s_control.route_error_count++;
+                enter_fault();
+                break;
+            }
+        }
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_COOLDOWN;
+        break;
+
+    case BLC_CONTROL_BALANCE_COOLDOWN:
+        if (!BLC_IsIdle(route) || BLC_GetOwner(route) != BLC_OWNER_NONE) {
+            if (elapsed(now_ms, s_control.state_started_ms,
+                        DCDC_STOP_TIMEOUT_MS)) {
+                enter_fault();
+            }
+            break;
+        }
+        if (!elapsed(now_ms, s_control.state_started_ms,
+                     BLC_COOLDOWN_MS)) {
+            break;
+        }
+        if (s_control.balance_stop_requested) {
+            s_control.balance_active = false;
+            s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+            break;
+        }
+        s_control.cell_valid_mask = 0u;
+        s_control.scan_index = 0u;
+        s_control.scan_active = true;
+        s_control.measurement_channel = 1u;
+        s_control.pending_measurement_channel = 0u;
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_MEAS_SELECT;
+        LOGI("BLC", "balance cooldown complete; rescan start\r\n");
+        break;
+
+    case BLC_CONTROL_BALANCE_COMPLETE:
+        s_control.balance_active = false;
+        s_control.balance_stop_requested = false;
+        s_control.balance_elapsed_ms = 0u;
+        s_control.state = BLC_CONTROL_MEAS_IDLE;
+        LOGI("BLC", "balance complete delta_mv=%u scans=%lu\r\n",
+             (unsigned)g_bms.cell_voltage_diff_mv,
+             (unsigned long)s_control.scan_count);
         break;
 
     default:
