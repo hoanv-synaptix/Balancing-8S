@@ -118,7 +118,7 @@ void BLC_Control_Init(void)
     s_control.state = BLC_CONTROL_MEAS_IDLE;
     s_control.state_started_ms = HAL_GetTick();
     s_control.balance_started_ms = 0u;
-    s_control.balance_slice_ms = 0u;
+    s_control.balance_time_ms = 0u;
     s_control.balance_elapsed_ms = 0u;
     s_control.scan_count = 0u;
     s_control.target_index = 0u;
@@ -176,13 +176,13 @@ bool BLC_Control_RequestScan(void)
     return true;
 }
 
-bool BLC_Control_RequestBalanceStart(uint32_t slice_ms)
+bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
 {
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
     DCDC_PowerStatus_t dcdc_status;
 
-    if (slice_ms < BLC_BALANCE_SLICE_MIN_MS ||
-        slice_ms > BLC_BALANCE_SLICE_MAX_MS ||
+    if (balance_time_ms < BLC_BALANCE_TIME_MIN_MS ||
+        balance_time_ms > BLC_BALANCE_TIME_MAX_MS ||
         route == NULL || s_control.state != BLC_CONTROL_MEAS_IDLE ||
         s_control.balance_active || !cell_scan_valid() ||
         !DCDC_PowerGetStatus(&dcdc_status) ||
@@ -199,14 +199,14 @@ bool BLC_Control_RequestBalanceStart(uint32_t slice_ms)
 
     s_control.balance_active = true;
     s_control.balance_stop_requested = false;
-    s_control.balance_slice_ms = slice_ms;
+    s_control.balance_time_ms = balance_time_ms;
     s_control.balance_elapsed_ms = 0u;
     s_control.state_started_ms = HAL_GetTick();
     s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
-    LOGI("BLC", "balance start target_cell=%u delta_raw=%u slice_ms=%lu\r\n",
+    LOGI("BLC", "balance start target_cell=%u delta_raw=%u time_ms=%lu\r\n",
          (unsigned)(s_control.target_index + 1u),
          (unsigned)s_control.delta_raw,
-         (unsigned long)slice_ms);
+         (unsigned long)balance_time_ms);
     return true;
 }
 
@@ -714,7 +714,7 @@ void BLC_Control_Process(uint32_t now_ms)
                 break;
             }
             if (s_control.balance_stop_requested ||
-                s_control.balance_elapsed_ms >= s_control.balance_slice_ms) {
+                s_control.balance_elapsed_ms >= s_control.balance_time_ms) {
                 s_control.state = BLC_CONTROL_BALANCE_POWER_STOP;
             }
         }

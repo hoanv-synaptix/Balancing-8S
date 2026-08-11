@@ -12,8 +12,8 @@
 #define BLC_ADC_SAMPLE_INTERVAL_MS   DCDC_BLC_ROUTE_STEP_INTERVAL_MS
 #define BLC_INTER_ROUTE_DEADTIME_MS  DCDC_BLC_ROUTE_STEP_INTERVAL_MS
 #define BLC_MEASUREMENT_TIMEOUT_MS   500UL
-#define BLC_BALANCE_SLICE_MIN_MS     10UL
-#define BLC_BALANCE_SLICE_MAX_MS     5000UL
+#define BLC_BALANCE_TIME_MIN_MS      10UL
+#define BLC_BALANCE_TIME_MAX_MS      5000UL
 #define BLC_COOLDOWN_MS              BLC_INTER_ROUTE_DEADTIME_MS
 #define BLC_ADC_MAX_COUNT            DCDC_ADC_RESOLUTION_COUNTS
 
@@ -64,7 +64,7 @@ typedef struct
     BLC_ControlState_t state;
     uint32_t state_started_ms;
     uint32_t balance_started_ms;
-    uint32_t balance_slice_ms;
+    uint32_t balance_time_ms;
     uint32_t balance_elapsed_ms;
     uint32_t scan_count;
     uint16_t cell_raw[BLC_CONTROL_CELL_COUNT];
@@ -92,7 +92,7 @@ void BLC_Control_Process(uint32_t now_ms);
 bool BLC_Control_RequestMeasurementCell(uint8_t channel);
 bool BLC_Control_RequestMeasurementStop(void);
 bool BLC_Control_RequestScan(void);
-bool BLC_Control_RequestBalanceStart(uint32_t slice_ms);
+bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms);
 bool BLC_Control_RequestBalanceStop(void);
 bool BLC_Control_RequestEnable(bool enable);
 bool BLC_Control_RequestPwm(bool enable);

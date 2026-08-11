@@ -132,7 +132,7 @@ static void print_blc_status(void)
                      (uint8_t)(1u << state->max_index))
                         ? state->cell_voltage_mv[state->max_index] : 0u),
          (unsigned)g_bms.cell_voltage_diff_mv,
-         (unsigned long)state->balance_slice_ms,
+         (unsigned long)state->balance_time_ms,
          (unsigned long)state->balance_elapsed_ms,
          (unsigned long)state->scan_count,
          (unsigned)dcdc_status.state,
