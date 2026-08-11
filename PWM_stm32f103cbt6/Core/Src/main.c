@@ -105,6 +105,7 @@ int main(void)
 
   /* Initialize all configured peripherals */
   MX_GPIO_Init();
+  app_safe_early_init();
   MX_DMA_Init();
   MX_TIM1_Init();
   MX_USART2_UART_Init();
@@ -761,11 +762,11 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOC, ANSW_A_IO_Pin|ANSW_B_IO_Pin|ANSW_C_IO_Pin, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOA, HMI_PWR_Pin|RS485_DIR_Pin|BLE_nWK_Pin|HC595_SP1_NSS_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOA, HMI_PWR_Pin|RS485_DIR_Pin|BLE_nWK_Pin|HC595_SP1_NSS_Pin|PWMA_TIM1_Pin|GPIO_PIN_11, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, ANSW_IO_Pin|HC595_nOE_Pin|HC595_nMR_Pin|RELAY_IO_Pin
-                          |ANSW_nEN_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, ANSW_IO_Pin|RELAY_IO_Pin|ANSW_nEN_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, HC595_nOE_Pin|HC595_nMR_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pins : ANSW_A_IO_Pin ANSW_B_IO_Pin ANSW_C_IO_Pin */
   GPIO_InitStruct.Pin = ANSW_A_IO_Pin|ANSW_B_IO_Pin|ANSW_C_IO_Pin;
@@ -775,7 +776,7 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
 
   /*Configure GPIO pins : HMI_PWR_Pin RS485_DIR_Pin BLE_nWK_Pin HC595_SP1_NSS_Pin */
-  GPIO_InitStruct.Pin = HMI_PWR_Pin|RS485_DIR_Pin|BLE_nWK_Pin|HC595_SP1_NSS_Pin;
+  GPIO_InitStruct.Pin = HMI_PWR_Pin|RS485_DIR_Pin|BLE_nWK_Pin|HC595_SP1_NSS_Pin|PWMA_TIM1_Pin|GPIO_PIN_11;
   GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
   GPIO_InitStruct.Pull = GPIO_NOPULL;
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;

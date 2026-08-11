@@ -9,6 +9,7 @@
 
 void app_main_init(void);
 void app_main_loop(void);
+void app_safe_early_init(void);
 
 static inline void bms_iwdg_refresh(void) {
     IWDG->KR = IWDG_REFRESH_KEY;

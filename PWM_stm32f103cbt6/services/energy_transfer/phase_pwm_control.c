@@ -12,6 +12,32 @@ static uint32_t phase_pwm_half_period_ticks;
 static uint32_t phase_pwm_deadtime_ticks;
 static uint32_t phase_pwm_fast_ticks_per_permille_q16;
 
+#define PHASE_PWM_PIN_MASK ((uint16_t)(PWMA_TIM1_Pin | GPIO_PIN_11))
+
+static void phase_pwm_set_pins_safe(void) {
+    GPIO_InitTypeDef gpio = {0};
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    HAL_GPIO_WritePin(GPIOA, PHASE_PWM_PIN_MASK, GPIO_PIN_RESET);
+    gpio.Pin = PHASE_PWM_PIN_MASK;
+    gpio.Mode = GPIO_MODE_OUTPUT_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOA, &gpio);
+    HAL_GPIO_WritePin(GPIOA, PHASE_PWM_PIN_MASK, GPIO_PIN_RESET);
+}
+
+static void phase_pwm_set_pins_af(void) {
+    GPIO_InitTypeDef gpio = {0};
+
+    __HAL_RCC_GPIOA_CLK_ENABLE();
+    gpio.Pin = PHASE_PWM_PIN_MASK;
+    gpio.Mode = GPIO_MODE_AF_PP;
+    gpio.Pull = GPIO_NOPULL;
+    gpio.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOA, &gpio);
+}
+
 /** @brief Resolve the effective timer clock including APB timer doubling. */
 static uint32_t phase_pwm_get_timer_clock(TIM_HandleTypeDef *htim) {
     RCC_ClkInitTypeDef clock_config;
@@ -73,6 +99,23 @@ static void phase_pwm_gate_outputs_on(TIM_HandleTypeDef *htim) {
     htim->Instance->CR1 |= TIM_CR1_CEN;
 }
 
+void phase_pwm_force_safe(void) {
+    TIM1->BDTR &= ~TIM_BDTR_MOE;
+    TIM1->CCER &= ~(TIM_CCER_CC1E | TIM_CCER_CC3E | TIM_CCER_CC4E);
+    TIM1->CR1 &= ~TIM_CR1_CEN;
+    TIM1->CCR1 = 0u;
+    TIM1->CCR4 = 0u;
+    phase_pwm_set_pins_safe();
+}
+
+bool phase_pwm_is_output_enabled(void) {
+    const uint32_t active = TIM1->BDTR & TIM_BDTR_MOE;
+    const uint32_t channels = TIM1->CCER &
+        (TIM_CCER_CC1E | TIM_CCER_CC4E);
+    return (active != 0u) && (channels != 0u) &&
+           ((TIM1->CR1 & TIM_CR1_CEN) != 0u);
+}
+
 /** @brief Apply frequency, gap, phase and initial duty to a timer. */
 static pwm_status_t phase_pwm_apply_internal(TIM_HandleTypeDef *htim,
                                               uint32_t frequency_hz,
@@ -129,10 +172,11 @@ pwm_status_t phase_pwm_init(void) {
     if (htim1.Instance != TIM1) {
         return PWM_ERR_ARGUMENT;
     }
-    phase_pwm_gate_outputs_off(&htim1);
+    phase_pwm_force_safe();
     phase_pwm_is_configured = false;
     phase_pwm_half_period_ticks = 0u;
     phase_pwm_deadtime_ticks = 0u;
+    phase_pwm_fast_ticks_per_permille_q16 = 0u;
     return PWM_OK;
 }
 
@@ -224,6 +268,16 @@ pwm_status_t phase_pwm_start(void) {
         return PWM_ERR_NOT_CONFIGURED;
     }
 
+    phase_pwm_gate_outputs_off(&htim1);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_1, 0u);
+    __HAL_TIM_SET_COMPARE(&htim1, TIM_CHANNEL_4,
+                          __HAL_TIM_GET_AUTORELOAD(&htim1) + 1u);
+    if (HAL_TIM_GenerateEvent(&htim1, TIM_EVENTSOURCE_UPDATE) != HAL_OK) {
+        phase_pwm_force_safe();
+        return PWM_ERR_HAL;
+    }
+    __HAL_TIM_SET_COUNTER(&htim1, 0u);
+    phase_pwm_set_pins_af();
     phase_pwm_gate_outputs_on(&htim1);
 
     return PWM_OK;
@@ -237,11 +291,13 @@ pwm_status_t phase_pwm_stop(void) {
         return status;
     }
 
-    phase_pwm_gate_outputs_off(htim);
+    phase_pwm_force_safe();
 
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_1, 0u);
     __HAL_TIM_SET_COMPARE(htim, TIM_CHANNEL_4,
                           __HAL_TIM_GET_AUTORELOAD(htim) + 1u);
+
+    phase_pwm_set_pins_safe();
 
     return PWM_OK;
 }

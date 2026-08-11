@@ -24,6 +24,13 @@ volatile uint32_t g_tick_10ms = 0;
 volatile uint32_t g_tick_100ms = 0;
 volatile uint32_t g_tick_1s = 0;
 
+void app_safe_early_init(void)
+{
+    /* This runs after GPIO clocks/levels are initialized and before TIM1 or
+     * any power-stage peripheral can be started. */
+    phase_pwm_force_safe();
+}
+
 #define HW_TEST_PWM_FREQ_HZ   DCDC_PWM_FREQUENCY_HZ
 #define HW_TEST_PWM_DEADTIME  100U
 #define HW_TEST_STARTUP_DUTY  DCDC_DUTY_MIN_PERMILLE / 10U
