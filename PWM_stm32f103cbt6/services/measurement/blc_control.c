@@ -462,6 +462,7 @@ void BLC_Control_Process(uint32_t now_ms)
         }
         if (s_control.measurement_stop_requested) {
             s_control.state = BLC_CONTROL_MEAS_CLEAR;
+            s_control.state_started_ms = now_ms;
         } else {
             s_control.state = BLC_CONTROL_MEAS_SETTLE;
             s_control.state_started_ms = now_ms;
@@ -471,6 +472,7 @@ void BLC_Control_Process(uint32_t now_ms)
     case BLC_CONTROL_MEAS_SETTLE:
         if (s_control.measurement_stop_requested) {
             s_control.state = BLC_CONTROL_MEAS_CLEAR;
+            s_control.state_started_ms = now_ms;
             break;
         }
         if (elapsed(now_ms, s_control.state_started_ms,
@@ -482,6 +484,7 @@ void BLC_Control_Process(uint32_t now_ms)
     case BLC_CONTROL_MEAS_ADC_START:
         if (s_control.measurement_stop_requested) {
             s_control.state = BLC_CONTROL_MEAS_CLEAR;
+            s_control.state_started_ms = now_ms;
             break;
         }
         if (BLC_GetOwner(route) != BLC_OWNER_MEASUREMENT ||
@@ -502,6 +505,7 @@ void BLC_Control_Process(uint32_t now_ms)
         if (s_control.measurement_stop_requested) {
             ADC_CellScanAbort();
             s_control.state = BLC_CONTROL_MEAS_CLEAR;
+            s_control.state_started_ms = now_ms;
             break;
         }
         if (!deadline_reached(now_ms, s_control.adc_next_sample_ms)) {
@@ -556,10 +560,13 @@ void BLC_Control_Process(uint32_t now_ms)
             }
             /* Manual measurement holds the passive route. Automated scan
              * always clears it before selecting the next cell. */
-            s_control.state = s_control.scan_active ||
-                              s_control.pending_measurement_channel != 0u
-                              ? BLC_CONTROL_MEAS_CLEAR
-                              : BLC_CONTROL_MEAS_HOLD;
+            if (s_control.scan_active ||
+                s_control.pending_measurement_channel != 0u) {
+                s_control.state = BLC_CONTROL_MEAS_CLEAR;
+                s_control.state_started_ms = now_ms;
+            } else {
+                s_control.state = BLC_CONTROL_MEAS_HOLD;
+            }
         }
         break;
 
@@ -572,6 +579,7 @@ void BLC_Control_Process(uint32_t now_ms)
         }
         if (s_control.measurement_stop_requested) {
             s_control.state = BLC_CONTROL_MEAS_CLEAR;
+            s_control.state_started_ms = now_ms;
         }
         break;
 
