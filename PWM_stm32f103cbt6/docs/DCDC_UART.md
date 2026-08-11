@@ -13,7 +13,7 @@ reset.
 
 ### Recommended commissioning flow
 
-For a complete PACK → CELL balance session, use this order:
+For a complete PACK â†’ CELL balance session, use this order:
 
 ```text
 DCDC SETUP CC_CV <VSET_MV> <IMAX_MA> <OVP_MV> <OCP_MA> <KP_I> <KI_I> <KP_V> <KI_V>
@@ -33,7 +33,7 @@ BLC BALANCE START 1000
 
 Do not send `DCDC START` before `BLC BALANCE START`. The BLC controller first
 selects the HC595 route and turns `EN` on, then starts DCDC PWM at duty zero.
-When the slice ends, it stops PWM, waits for DCDC to become idle, turns `EN`
+When the balance session ends, it stops PWM, waits for DCDC to become idle, turns `EN`
 off, clears the route, and scans the cells again.
 
 ### All supported commands
@@ -63,8 +63,8 @@ off, clears the route, and scans the cells again.
 | `DCDC HELP` | Print DCDC command summary. |
 | `BLC SCAN` | Measure Cell 1..8 sequentially. |
 | `BLC STATUS` | Print BLC, cell, route, and DCDC balance status. |
-| `BLC BALANCE START <10..5000>` | Start a timed PACK → CELL balance slice in ms. |
-| `BLC BALANCE STOP` | Stop the current balance slice safely. |
+| `BLC BALANCE START <10..5000>` | Start a timed PACK â†’ CELL balance balance session in ms. |
+| `BLC BALANCE STOP` | Stop the current balance balance session safely. |
 | `BLC MEASURE <1..8>` | Measure and hold one selected cell route. |
 | `BLC MEASURE STOP` | Clear a manually selected measurement route. |
 | `BLC STOP` | Alias for stopping measurement or balance. |
@@ -128,12 +128,12 @@ and the current PI controls the actual current.
 The automatic sequence is:
 
 ```text
-HC595 route → EN ON → DCDC PWM start → CC/CV soft-start
-→ slice timeout → DCDC PWM OFF → EN OFF → route clear → rescan
+HC595 route â†’ EN ON â†’ DCDC PWM start â†’ CC/CV soft-start
+â†’ balance session timeout â†’ DCDC PWM OFF â†’ EN OFF â†’ route clear â†’ rescan
 ```
 
 If the new scan still has `delta > DELTA_THRESHOLD`, the lowest cell is
-selected again for the next slice. If the delta is within the threshold, the
+selected again for the next balance session. If the delta is within the threshold, the
 balance session completes.
 
 ## Grouped DCDC setup commands
@@ -183,7 +183,7 @@ The `SETUP CC_CV` command does not contain `ISET_MA`. The outer voltage PI
 generates the current reference from zero and limits it by `IMAX_MA`:
 
 ```text
-VSET - Vout(PA6) → Voltage PI → Iref (0..IMAX_MA)
+VSET - Vout(PA6) â†’ Voltage PI â†’ Iref (0..IMAX_MA)
 ```
 
 Its parameters are:
@@ -356,12 +356,12 @@ Start sequence:
 
 ```text
 validate config/calibration
-→ reset PI
-→ start ADC feedback
-→ PWM duty = 0
-→ start PWM
-→ soft-start Iref
-→ CC or CC-CV control
+â†’ reset PI
+â†’ start ADC feedback
+â†’ PWM duty = 0
+â†’ start PWM
+â†’ soft-start Iref
+â†’ CC or CC-CV control
 ```
 
 ### Control modes
@@ -397,14 +397,14 @@ The PWM duty is taken directly from `DUTY_PERMILLE`. For example, `30` means
 `CC` mode closes only the current loop:
 
 ```text
-ISET/IREF - Iout(PA7) → current PI → duty
+ISET/IREF - Iout(PA7) â†’ current PI â†’ duty
 ```
 
 `CC_CV` mode closes the cascade:
 
 ```text
-VSET - Vout(PA6) → voltage PI → Iref
-Iref - Iout(PA7) → current PI → duty
+VSET - Vout(PA6) â†’ voltage PI â†’ Iref
+Iref - Iout(PA7) â†’ current PI â†’ duty
 ```
 
 In `CC` and `CC_CV`, `DUTY_PERMILLE` is not the active duty command. The
@@ -420,11 +420,11 @@ Stop sequence:
 
 ```text
 DCDC STOP
-→ Iref = 0
-→ duty = 0
-→ PWM OFF
-→ stop DCDC ADC acquisition
-→ IDLE / SAFE_TO_MEASURE
+â†’ Iref = 0
+â†’ duty = 0
+â†’ PWM OFF
+â†’ stop DCDC ADC acquisition
+â†’ IDLE / SAFE_TO_MEASURE
 ```
 
 Faults force duty to zero, stop PWM and latch the power manager in `FAULT`.
@@ -512,8 +512,8 @@ PB0 / selected cell
 Hardware feedback gains:
 
 ```text
-PA6: (150 kΩ + 10 kΩ) / 10 kΩ = 16
-PA7: 10 mΩ shunt × 31.36 amplifier gain = 0.3136 V/A
+PA6: (150 kÎ© + 10 kÎ©) / 10 kÎ© = 16
+PA7: 10 mÎ© shunt Ã— 31.36 amplifier gain = 0.3136 V/A
 ```
 
 At nominal VDDA = 3.3 V, the PA7 path is approximately `2.57 mA/count`.
@@ -524,3 +524,24 @@ zero and may be corrected later using the optional calibration command.
 DCDC SETUP CC 12000 1100 1000 15000 3000 50 800
 
 DCDC SETUP CC_CV 13000 1000 15000 3000 500 200 350 80000
+
+## OVP/OCP recovery
+
+OVP/OCP cuts PWM immediately and resets the PI state. The first protection
+events enter `PROTECTION_RECOVERY`; firmware waits for the configured delay and
+checks that voltage/current have fallen below the recovery thresholds before
+returning to `IDLE`. A new `START` command is required; firmware does not
+automatically restart PWM.
+
+The default protection policy is configured in `dcdc_config.h`:
+
+```text
+recovery delay:       1000 ms
+maximum trips:        3 consecutive events
+stable reset time:    5000 ms
+recovery threshold:   95% of OVP/OCP limit
+```
+
+After the maximum consecutive trips, the DCDC remains latched in `FAULT` and
+requires a firmware reset. `DCDC STATUS` and Teleplot expose the trip count,
+last protection fault, lockout flag, and remaining recovery time.

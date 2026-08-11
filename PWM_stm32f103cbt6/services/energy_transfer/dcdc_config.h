@@ -99,6 +99,11 @@
 #define DCDC_PI_GAIN_MAX                 10000000L
 #define DCDC_OVP_DEBOUNCE_SAMPLES        2U
 #define DCDC_CURRENT_CAL_GAIN_MAX        100000L
+#define DCDC_PROTECTION_RECOVERY_DELAY_MS       1000UL
+#define DCDC_PROTECTION_MAX_CONSECUTIVE_TRIPS   3U
+#define DCDC_PROTECTION_STABLE_RESET_MS         5000UL
+#define DCDC_OVP_RECOVERY_THRESHOLD_PERMILLE    950U
+#define DCDC_OCP_RECOVERY_THRESHOLD_PERMILLE    950U
 
 /* Hardware-tuned commissioning defaults for the 10 kHz CC / 5 kHz CV
  * cascade. Firmware uses mV/mA and permille output with

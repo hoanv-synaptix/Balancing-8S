@@ -92,4 +92,8 @@ uint32_t adc_get_vrefint_raw(void);
 uint32_t adc_get_vdd_uv(void);
 bool adc_is_vdda_valid(void);
 
+/* Read PA6/PA7 once while the synchronized DCDC DMA path is stopped. */
+bool adc_read_dcdc_feedback_raw(uint16_t *voltage_raw,
+                                uint16_t *current_raw);
+
 #endif // ADC_H

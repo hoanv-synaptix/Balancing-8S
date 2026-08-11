@@ -21,6 +21,8 @@ static volatile uint32_t s_current_tick_count;
 static volatile uint32_t s_voltage_tick_count;
 static volatile bool s_fast_fault_pending;
 static volatile DCDC_Fault_t s_fast_fault;
+static uint32_t s_protection_recovery_deadline_ms;
+static uint32_t s_protection_stable_since_ms;
 
 const char *DCDC_StateToString(DCDC_State_t state)
 {
@@ -33,6 +35,7 @@ const char *DCDC_StateToString(DCDC_State_t state)
     case DCDC_STATE_CV_RUN:         return "CV_RUN";
     case DCDC_STATE_STOPPING:       return "STOPPING";
     case DCDC_STATE_MEASUREMENT_GAP:return "MEASUREMENT_GAP";
+    case DCDC_STATE_PROTECTION_RECOVERY:return "PROTECTION_RECOVERY";
     case DCDC_STATE_FAULT:          return "FAULT";
     default:                        return "UNKNOWN";
     }
@@ -90,6 +93,43 @@ static void dcdc_power_fault(DCDC_Fault_t fault, uint32_t now_ms)
     s_status.state_timestamp_ms = now_ms;
 }
 
+static bool dcdc_is_protection_fault(DCDC_Fault_t fault)
+{
+    return fault == DCDC_FAULT_OVERVOLTAGE ||
+           fault == DCDC_FAULT_OVERCURRENT;
+}
+
+static void dcdc_power_protection_fault(DCDC_Fault_t fault,
+                                         uint32_t now_ms)
+{
+    (void)phase_pwm_set_duty_permille(DCDC_DUTY_MIN_PERMILLE);
+    (void)phase_pwm_stop();
+    dcdc_voltage_stop();
+    DCDC_ControllerReset();
+    s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
+    s_status.current_reference_ma = 0;
+    s_status.current_reference_limit_ma = 0;
+    s_cv_current_limit_ma = 0;
+    s_status.fault = fault;
+    s_status.last_protection_fault = fault;
+    if (s_status.protection_trip_count < UINT8_MAX) {
+        s_status.protection_trip_count++;
+    }
+    s_status.state_timestamp_ms = now_ms;
+    s_protection_recovery_deadline_ms =
+        now_ms + DCDC_PROTECTION_RECOVERY_DELAY_MS;
+    s_status.recovery_remaining_ms = DCDC_PROTECTION_RECOVERY_DELAY_MS;
+
+    if (s_status.protection_trip_count >=
+        DCDC_PROTECTION_MAX_CONSECUTIVE_TRIPS) {
+        s_status.protection_lockout = true;
+        s_status.state = DCDC_STATE_FAULT;
+        s_status.recovery_remaining_ms = 0U;
+    } else {
+        s_status.state = DCDC_STATE_PROTECTION_RECOVERY;
+    }
+}
+
 /** @brief Initialize the DCDC lifecycle manager with PWM output disabled. */
 bool DCDC_PowerInit(void)
 {
@@ -109,6 +149,12 @@ bool DCDC_PowerInit(void)
     s_voltage_tick_count = 0U;
     s_fast_fault_pending = false;
     s_fast_fault = DCDC_FAULT_NONE;
+    s_protection_recovery_deadline_ms = 0U;
+    s_protection_stable_since_ms = 0U;
+    s_status.protection_trip_count = 0U;
+    s_status.last_protection_fault = DCDC_FAULT_NONE;
+    s_status.protection_lockout = false;
+    s_status.recovery_remaining_ms = 0U;
 
     if (!dcdc_voltage_init()) {
         s_status.fault = DCDC_FAULT_ADC;
@@ -222,11 +268,14 @@ bool DCDC_PowerRequestStart(void)
     s_voltage_tick_count = 0U;
     s_status.current_reference_ma = 0;
     s_status.current_reference_limit_ma = 0;
-    s_status.fault = DCDC_FAULT_NONE;
+    if (s_status.last_protection_fault == DCDC_FAULT_NONE) {
+        s_status.fault = DCDC_FAULT_NONE;
+    }
     s_status.state = (s_status.mode == DCDC_MODE_OPEN_LOOP)
         ? DCDC_STATE_OPEN_LOOP
         : DCDC_STATE_CC_START;
     s_status.state_timestamp_ms = HAL_GetTick();
+    s_protection_stable_since_ms = s_status.state_timestamp_ms;
     return true;
 }
 
@@ -240,6 +289,9 @@ bool DCDC_PowerRequestStop(void)
     }
     if (s_status.state == DCDC_STATE_FAULT) {
         return false;
+    }
+    if (s_status.state == DCDC_STATE_PROTECTION_RECOVERY) {
+        return true;
     }
     s_status.state = DCDC_STATE_STOPPING;
     s_status.state_timestamp_ms = HAL_GetTick();
@@ -279,6 +331,29 @@ void DCDC_PowerForceSafe(void)
     s_status.state_timestamp_ms = HAL_GetTick();
 }
 
+bool DCDC_PowerCheckProtectionRecovery(void)
+{
+    uint16_t voltage_raw;
+    uint16_t current_raw;
+    if (s_status.state != DCDC_STATE_PROTECTION_RECOVERY ||
+        !adc_is_vdda_valid() ||
+        !adc_read_dcdc_feedback_raw(&voltage_raw, &current_raw)) {
+        return false;
+    }
+
+    const uint32_t voltage_mv = DCDC_ConvertPa6ToVoutMv(
+        voltage_raw, adc_get_vdd_uv());
+    const int32_t current_ma = dcdc_current_raw_to_ma_fast(current_raw);
+    const uint32_t ovp_recovery_mv =
+        ((uint32_t)s_config.overvoltage_limit_mv *
+         DCDC_OVP_RECOVERY_THRESHOLD_PERMILLE) / 1000U;
+    const int32_t ocp_recovery_ma =
+        (s_config.overcurrent_limit_ma *
+         (int32_t)DCDC_OCP_RECOVERY_THRESHOLD_PERMILLE) / 1000;
+
+    return voltage_mv < ovp_recovery_mv && current_ma < ocp_recovery_ma;
+}
+
 /** @brief Run lifecycle transitions outside the 10 kHz control interrupt. */
 void DCDC_PowerProcess(uint32_t now_ms)
 {
@@ -301,7 +376,8 @@ void DCDC_PowerProcess(uint32_t now_ms)
         g_dcdc_dma_error = false;
         g_dcdc_adc_error = false;
         if (s_status.state != DCDC_STATE_IDLE &&
-            s_status.state != DCDC_STATE_FAULT) {
+            s_status.state != DCDC_STATE_FAULT &&
+            s_status.state != DCDC_STATE_PROTECTION_RECOVERY) {
             dcdc_power_fault(DCDC_FAULT_ADC, now_ms);
             return;
         }
@@ -309,7 +385,11 @@ void DCDC_PowerProcess(uint32_t now_ms)
 
     if (s_fast_fault_pending) {
         s_fast_fault_pending = false;
-        dcdc_power_fault(s_fast_fault, now_ms);
+        if (dcdc_is_protection_fault(s_fast_fault)) {
+            dcdc_power_protection_fault(s_fast_fault, now_ms);
+        } else {
+            dcdc_power_fault(s_fast_fault, now_ms);
+        }
         return;
     }
 
@@ -317,6 +397,22 @@ void DCDC_PowerProcess(uint32_t now_ms)
                               s_status.state == DCDC_STATE_MEASUREMENT_GAP;
     if (!urgent_state &&
         (uint32_t)(now_ms - s_last_process_ms) < DCDC_SUPERVISOR_PERIOD_MS) {
+        return;
+    }
+
+    if (s_status.state == DCDC_STATE_PROTECTION_RECOVERY) {
+        if ((int32_t)(s_protection_recovery_deadline_ms - now_ms) > 0) {
+            s_status.recovery_remaining_ms =
+                s_protection_recovery_deadline_ms - now_ms;
+            s_last_process_ms = now_ms;
+            return;
+        }
+        s_status.recovery_remaining_ms = 0U;
+        if (DCDC_PowerCheckProtectionRecovery()) {
+            s_status.state = DCDC_STATE_IDLE;
+            s_status.state_timestamp_ms = now_ms;
+        }
+        s_last_process_ms = now_ms;
         return;
     }
 
@@ -362,6 +458,17 @@ void DCDC_PowerProcess(uint32_t now_ms)
             }
         }
     }
+    if (s_status.state != DCDC_STATE_IDLE &&
+        s_status.state != DCDC_STATE_FAULT &&
+        s_status.protection_trip_count != 0U &&
+        (uint32_t)(now_ms - s_protection_stable_since_ms) >=
+        DCDC_PROTECTION_STABLE_RESET_MS) {
+        s_status.protection_trip_count = 0U;
+        s_status.last_protection_fault = DCDC_FAULT_NONE;
+        s_status.fault = DCDC_FAULT_NONE;
+        s_status.protection_lockout = false;
+    }
+
     if (s_status.state == DCDC_STATE_IDLE ||
         s_status.state == DCDC_STATE_FAULT) {
         return;
@@ -533,7 +640,8 @@ bool DCDC_PowerGetStatus(DCDC_PowerStatus_t *status)
 /** @brief Report whether ADC1 can be exclusively assigned to BLC. */
 bool DCDC_PowerIsSafeToMeasure(void)
 {
-    return s_status.state == DCDC_STATE_IDLE;
+    return s_status.state == DCDC_STATE_IDLE ||
+           s_status.state == DCDC_STATE_PROTECTION_RECOVERY;
 }
 
 uint16_t DCDC_PowerGetDutyFast(void)

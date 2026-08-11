@@ -710,7 +710,21 @@ void BLC_Control_Process(uint32_t now_ms)
             s_control.balance_elapsed_ms = now_ms -
                                            s_control.balance_started_ms;
             if (dcdc_status.state == DCDC_STATE_FAULT) {
-                enter_fault();
+                const bool recoverable_protection =
+                    !dcdc_status.protection_lockout &&
+                    (dcdc_status.fault == DCDC_FAULT_OVERVOLTAGE ||
+                     dcdc_status.fault == DCDC_FAULT_OVERCURRENT);
+                if (!recoverable_protection) {
+                    enter_fault();
+                } else {
+                    s_control.balance_stop_requested = true;
+                    s_control.state = BLC_CONTROL_BALANCE_POWER_STOP;
+                }
+                break;
+            }
+            if (dcdc_status.state == DCDC_STATE_PROTECTION_RECOVERY) {
+                s_control.balance_stop_requested = true;
+                s_control.state = BLC_CONTROL_BALANCE_POWER_STOP;
                 break;
             }
             if (s_control.balance_stop_requested ||

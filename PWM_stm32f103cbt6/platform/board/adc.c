@@ -517,3 +517,43 @@ bool ADC_CellScanIsBusy(void)
 {
     return s_cell_scan_status == ADC_CELL_CONVERTING;
 }
+
+bool adc_read_dcdc_feedback_raw(uint16_t *voltage_raw,
+                                uint16_t *current_raw)
+{
+    ADC_ChannelConfTypeDef config = {0};
+
+    if (voltage_raw == NULL || current_raw == NULL) {
+        return false;
+    }
+
+    /* This path is only valid after dcdc_voltage_stop().  Leave dual mode and
+     * use independent software-triggered conversions for the recovery guard. */
+    ADC1->CR1 &= ~ADC_CR1_DUALMOD;
+    ADC1->CR2 &= ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG);
+    ADC2->CR2 &= ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG);
+
+    config.Rank = ADC_REGULAR_RANK_1;
+    config.SamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+
+    config.Channel = DCDC_VOLTAGE_ADC_CHANNEL;
+    if (HAL_ADC_ConfigChannel(&hadc1, &config) != HAL_OK ||
+        HAL_ADC_Start(&hadc1) != HAL_OK ||
+        HAL_ADC_PollForConversion(&hadc1, 5U) != HAL_OK) {
+        (void)HAL_ADC_Stop(&hadc1);
+        return false;
+    }
+    *voltage_raw = (uint16_t)HAL_ADC_GetValue(&hadc1);
+    (void)HAL_ADC_Stop(&hadc1);
+
+    config.Channel = DCDC_CURRENT_ADC_CHANNEL;
+    if (HAL_ADC_ConfigChannel(&hadc2, &config) != HAL_OK ||
+        HAL_ADC_Start(&hadc2) != HAL_OK ||
+        HAL_ADC_PollForConversion(&hadc2, 5U) != HAL_OK) {
+        (void)HAL_ADC_Stop(&hadc2);
+        return false;
+    }
+    *current_raw = (uint16_t)HAL_ADC_GetValue(&hadc2);
+    (void)HAL_ADC_Stop(&hadc2);
+    return true;
+}

@@ -111,8 +111,9 @@ static void print_blc_status(void)
     (void)DCDC_PowerGetStatus(&dcdc_status);
     LOGI("BLC", "status state=%u target=%u channel=%u scan=%u valid=0x%02x "
          "owner=%u logical=0x%04x en=%u min_cell=%u min=%umV "
-         "max_cell=%u max=%umV delta=%umV slice=%lums elapsed=%lums "
+         "max_cell=%u max=%umV delta=%umV time=%lums elapsed=%lums "
          "scans=%lu dcdc=%u fault=%u duty=%u iref=%ld ilim=%ld "
+         "protection=%u/%u last_protection=%u lockout=%u recovery_ms=%lu "
          "adc_errors=%lu route_errors=%lu\r\n",
          (unsigned)state->state,
          (unsigned)(state->target_index + 1u),
@@ -140,6 +141,11 @@ static void print_blc_status(void)
          (unsigned)dcdc_status.duty_permille,
          (long)dcdc_status.current_reference_ma,
          (long)dcdc_status.current_reference_limit_ma,
+         (unsigned)dcdc_status.protection_trip_count,
+         (unsigned)DCDC_PROTECTION_MAX_CONSECUTIVE_TRIPS,
+         (unsigned)dcdc_status.last_protection_fault,
+         (unsigned)dcdc_status.protection_lockout,
+         (unsigned long)dcdc_status.recovery_remaining_ms,
          (unsigned long)state->adc_error_count,
          (unsigned long)state->route_error_count);
 }
@@ -188,7 +194,7 @@ static void process_blc_command(char *line)
             value = next_token(&cursor);
             if (value != NULL && next_token(&cursor) == NULL &&
                 parse_uint32(value, &parsed)) {
-                LOGI("BLC", "balance start slice=%lums %s\r\n",
+                LOGI("BLC", "balance start time=%lums %s\r\n",
                      (unsigned long)parsed,
                      BLC_Control_RequestBalanceStart(parsed) ?
                      "accepted" : "rejected");
@@ -482,6 +488,18 @@ static void print_dcdc_trace_sample(void)
     (void)snprintf(line, sizeof(line), ">ctrl_fault:%u\r\n",
                    (unsigned)(has_status ? status.fault : 0U));
     (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_protection_count:%u\r\n",
+                   (unsigned)(has_status ? status.protection_trip_count : 0U));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_protection_fault:%u\r\n",
+                   (unsigned)(has_status ? status.last_protection_fault : 0U));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_protection_lockout:%u\r\n",
+                   (unsigned)(has_status ? status.protection_lockout : 0U));
+    (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_recovery_ms:%lu\r\n",
+                   (unsigned long)(has_status ? status.recovery_remaining_ms : 0U));
+    (void)logger_write(line);
     if (blc != NULL) {
         for (uint8_t index = 0u; index < BLC_CONTROL_CELL_COUNT; index++) {
             (void)snprintf(line, sizeof(line), ">cell_%u_mv:%u\r\n",
@@ -602,7 +620,8 @@ static void print_dcdc_status(void)
     const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
     if (DCDC_PowerGetStatus(&status)) {
         LOGI("DCDC", "status state=%u(%s) mode=%u(%s) fault=%u(%s) duty=%u "
-             "iref=%ld ilim=%ld\r\n",
+             "iref=%ld ilim=%ld protection=%u/%u last=%u lockout=%u "
+             "recovery_ms=%lu\r\n",
              (unsigned)status.state,
              DCDC_StateToString(status.state),
              (unsigned)status.mode,
@@ -611,7 +630,12 @@ static void print_dcdc_status(void)
              DCDC_FaultToString(status.fault),
              (unsigned)status.duty_permille,
              (long)status.current_reference_ma,
-             (long)status.current_reference_limit_ma);
+             (long)status.current_reference_limit_ma,
+             (unsigned)status.protection_trip_count,
+             (unsigned)DCDC_PROTECTION_MAX_CONSECUTIVE_TRIPS,
+             (unsigned)status.last_protection_fault,
+             (unsigned)status.protection_lockout,
+             (unsigned long)status.recovery_remaining_ms);
         LOGI("DCDC", "voltage valid=%u raw=%u mv=%lu seq=%lu age_ms=%lu\r\n",
              (unsigned)has_voltage,
              has_voltage ? (unsigned)voltage_sample.raw : 0U,

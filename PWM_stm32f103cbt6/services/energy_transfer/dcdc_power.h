@@ -16,6 +16,7 @@ typedef enum
     DCDC_STATE_CV_RUN,
     DCDC_STATE_STOPPING,
     DCDC_STATE_MEASUREMENT_GAP,
+    DCDC_STATE_PROTECTION_RECOVERY,
     DCDC_STATE_FAULT
 } DCDC_State_t;
 
@@ -48,6 +49,10 @@ typedef struct
     int32_t current_reference_ma;
     int32_t current_reference_limit_ma;
     uint32_t state_timestamp_ms;
+    uint8_t protection_trip_count;
+    DCDC_Fault_t last_protection_fault;
+    bool protection_lockout;
+    uint32_t recovery_remaining_ms;
 } DCDC_PowerStatus_t;
 
 const char *DCDC_StateToString(DCDC_State_t state);
@@ -112,6 +117,9 @@ bool DCDC_PowerRequestMeasurementGap(void);
 
 /** @brief Immediately force PWM, ADC and PI state to a safe fault state. */
 void DCDC_PowerForceSafe(void);
+
+/** @brief Check whether a protection recovery may return to IDLE. */
+bool DCDC_PowerCheckProtectionRecovery(void);
 
 /**
  * @brief Copy current lifecycle status.
