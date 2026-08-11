@@ -97,7 +97,7 @@ void DCDC_PowerProcess(uint32_t now_ms);
 /** @brief Fast inline duty accessor for 10 kHz ISR PWM updates. */
 uint16_t DCDC_PowerGetDutyFast(void);
 
-/** @brief Execute the 10 kHz CC tick and schedule the 500 Hz CV tick. */
+/** @brief Execute the 10 kHz CC tick and schedule the 5 kHz CV tick. */
 void DCDC_PowerControlTick(void);
 
 /** @brief Copy ISR control-loop counters for commissioning diagnostics. */

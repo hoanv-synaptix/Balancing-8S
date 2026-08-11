@@ -67,6 +67,11 @@ static void test_pi_limits(void)
 static void test_config_safety_relationships(void)
 {
     DCDC_RuntimeConfig_t config = g_dcdc_default_config;
+    assert(DCDC_DEFAULT_CURRENT_KP == 500L);
+    assert(DCDC_DEFAULT_CURRENT_KI == 200L);
+    assert(DCDC_DEFAULT_VOLTAGE_KP == 350L);
+    assert(DCDC_DEFAULT_VOLTAGE_KI == 80000L);
+    assert(DCDC_DEFAULT_VOLTAGE_KI <= DCDC_PI_GAIN_MAX);
     config.voltage_setpoint_mv = 5000;
     config.current_setpoint_ma = 500;
     config.current_max_ma = 600;

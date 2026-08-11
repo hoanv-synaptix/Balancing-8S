@@ -100,7 +100,7 @@ uint16_t DCDC_ControllerGetDutyCommandPermille(void);
 DCDC_ControllerResult_t DCDC_ControllerFastCurrentTick(uint16_t current_raw,
                                                         uint16_t voltage_raw);
 
-/** @brief Run the 500 Hz outer voltage loop with a soft-start current limit. */
+/** @brief Run the 5 kHz outer voltage loop with a soft-start current limit. */
 DCDC_ControllerResult_t DCDC_ControllerSlowVoltageTick(uint16_t voltage_raw,
                                                         int32_t current_limit_ma);
 

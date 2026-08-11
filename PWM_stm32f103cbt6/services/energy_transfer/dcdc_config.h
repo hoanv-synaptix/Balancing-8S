@@ -7,7 +7,7 @@
  * names instead of embedding hardware values in control logic. */
 #define DCDC_PWM_FREQUENCY_HZ             160000UL
 #define DCDC_DUTY_MIN_PERMILLE            0U
-#define DCDC_DUTY_MAX_PERMILLE            200U
+#define DCDC_DUTY_MAX_PERMILLE            400U
 
 /* Canonical closed-loop timing. TIM1 is center aligned, therefore it has two
  * counter end-points per PWM period. The repetition counter divides those
@@ -16,9 +16,9 @@
 #define DCDC_CONTROL_LOOP_FREQUENCY_HZ    DCDC_ADC_SAMPLE_FREQUENCY_HZ
 #define DCDC_CONTROL_LOOP_PERIOD_NS       100000UL
 #define DCDC_CONTROL_LOOP_PERIOD_US       100UL
-#define DCDC_VOLTAGE_LOOP_FREQUENCY_HZ    500UL
-#define DCDC_VOLTAGE_TICK_DIVIDER         20U
-#define DCDC_VOLTAGE_LOOP_PERIOD_US       2000UL
+#define DCDC_VOLTAGE_LOOP_FREQUENCY_HZ    5000UL
+#define DCDC_VOLTAGE_TICK_DIVIDER         2U
+#define DCDC_VOLTAGE_LOOP_PERIOD_US       200UL
 #define DCDC_TIM1_REPETITION_COUNTER      31U
 /* Sample halfway between consecutive TIM1 counter end-points. */
 #define DCDC_ADC_SAMPLE_PHASE_PERMILLE    500U
@@ -97,21 +97,17 @@
 /* Gain scale used by the integer PI controller. */
 #define DCDC_PI_GAIN_SCALE               1000L
 #define DCDC_PI_TIME_SCALE_US            1000000L
-#define DCDC_PI_GAIN_MAX                 20000L
+#define DCDC_PI_GAIN_MAX                 10000000L
 #define DCDC_OVP_DEBOUNCE_SAMPLES        2U
 #define DCDC_CURRENT_CAL_GAIN_MAX        100000L
 
-/*
- * Initial PI values translated from Pack2Cell_Push_Pull.plecs:
- *   PLECS Kp_v=0.5, Ki_v=200, Kp_i=0.3, Ki_i=200.
- * Firmware uses mV/mA and permille output with DCDC_PI_GAIN_SCALE=1000,
- * therefore Kp_v=500 and Kp_i=300 preserve the proportional conversion.
- * These are commissioning defaults, not final hardware-tuned gains.
- */
-#define DCDC_DEFAULT_CURRENT_KP          300L
+/* Hardware-tuned commissioning defaults for the 10 kHz CC / 5 kHz CV
+ * cascade. Firmware uses mV/mA and permille output with
+ * DCDC_PI_GAIN_SCALE=1000. */
+#define DCDC_DEFAULT_CURRENT_KP          500L
 #define DCDC_DEFAULT_CURRENT_KI          200L
-#define DCDC_DEFAULT_VOLTAGE_KP          500L
-#define DCDC_DEFAULT_VOLTAGE_KI          200L
+#define DCDC_DEFAULT_VOLTAGE_KP          350L
+#define DCDC_DEFAULT_VOLTAGE_KI          80000L
 
 typedef struct
 {

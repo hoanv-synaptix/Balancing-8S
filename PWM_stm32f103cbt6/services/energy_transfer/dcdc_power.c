@@ -455,7 +455,7 @@ void DCDC_PowerProcess(uint32_t now_ms)
     s_last_process_ms = now_ms;
 }
 
-/** @brief Execute the 10 kHz CC tick and schedule the 500 Hz CV tick. */
+/** @brief Execute the 10 kHz CC tick and schedule the 5 kHz CV tick. */
 void DCDC_PowerControlTick(void)
 {
     if (s_status.state != DCDC_STATE_OPEN_LOOP &&

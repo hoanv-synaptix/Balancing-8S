@@ -58,7 +58,7 @@ DCDC SETUP CC_CV <VSET_MV> <IMAX_MA> <OVP_MV> <OCP_MA> <KP_I> <KI_I> <KP_V> <KI_
 Example:
 
 ```text
-DCDC SETUP CC_CV 12000 1000 14000 1200 300 200 500 200
+DCDC SETUP CC_CV 12000 1000 14000 1200 500 200 350 80000
 ```
 
 The setup command is applied atomically through configuration validation.
@@ -92,8 +92,8 @@ Its parameters are:
 | 7 | `KP_V` | scaled | Outer voltage PI proportional gain. |
 | 8 | `KI_V` | scaled | Outer voltage PI integral gain. |
 
-The gain scale is `DCDC_PI_GAIN_SCALE = 1000`. The initial values translated
-from the PLECS model are:
+The gain scale is `DCDC_PI_GAIN_SCALE = 1000`. The original PLECS starting
+values were:
 
 ```text
 Kp_i = 300   (PLECS Kp_i = 0.3)
@@ -102,8 +102,18 @@ Kp_v = 500   (PLECS Kp_v = 0.5)
 Ki_v = 200   (PLECS Ki_v = 200)
 ```
 
-These values are commissioning defaults. They must be tuned on the real
-hardware because the firmware loop periods differ from the PLECS sample time.
+The current hardware-tuned commissioning defaults are:
+
+```text
+Kp_i = 500
+Ki_i = 200
+Kp_v = 350
+Ki_v = 80000
+```
+
+These values are validated on the real hardware for the configured 10 kHz CC
+and 5 kHz CV loop rates, but should still be rechecked after hardware, load,
+or protection-limit changes.
 
 Rules:
 
@@ -333,14 +343,14 @@ Firmware stores the proportional gains after unit conversion and uses an
 integer scale of `DCDC_PI_GAIN_SCALE=1000`:
 
 ```text
-DCDC_DEFAULT_VOLTAGE_KP = 500
-DCDC_DEFAULT_VOLTAGE_KI = 200
-DCDC_DEFAULT_CURRENT_KP = 300
+DCDC_DEFAULT_VOLTAGE_KP = 350
+DCDC_DEFAULT_VOLTAGE_KI = 80000
+DCDC_DEFAULT_CURRENT_KP = 500
 DCDC_DEFAULT_CURRENT_KI = 200
 ```
 
 The values are starting points. They are not proof of stability at the
-firmware loop rates (`10 kHz` current loop and `500 Hz` voltage loop); board
+firmware loop rates (`10 kHz` current loop and `5 kHz` voltage loop); board
 step-response testing is required before increasing current or duty.
 
 ## ADC and control timing
@@ -354,7 +364,7 @@ TIM3 phase OC1REF:     ADC trigger about 1.56 us after TIM1 TRGO
 ADC1 PA6 + ADC2 PA7:   regular-simultaneous sample pair
 ADC1 DMA:              publishes the packed voltage/current pair
 CC control tick:       one update per synchronized pair, 10 kHz
-CV control tick:       one update per 20 pairs, 500 Hz
+CV control tick:       one update per 2 pairs, 5 kHz
 PWM carrier:           160 kHz
 ```
 
@@ -392,4 +402,4 @@ zero and may be corrected later using the optional calibration command.
 
 DCDC SETUP CC 12000 1100 1000 15000 3000 50 800
 
-DCDC SETUP CC_CV 13000 1000 15000 3000 50 800 500 200
+DCDC SETUP CC_CV 13000 1000 15000 3000 500 200 350 80000

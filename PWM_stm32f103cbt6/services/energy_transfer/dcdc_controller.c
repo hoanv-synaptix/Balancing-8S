@@ -233,9 +233,9 @@ DCDC_ControllerResult_t DCDC_ControllerFastCurrentTick(uint16_t current_raw,
     return DCDC_CONTROLLER_OK;
 }
 
-/** @brief Execute the 500 Hz outer CV loop and update Iref.
+/** @brief Execute the 5 kHz outer CV loop and update Iref.
  *
- * The caller invokes this function once every twenty synchronized samples.
+ * The caller invokes this function once every two synchronized samples.
  */
 DCDC_ControllerResult_t DCDC_ControllerSlowVoltageTick(uint16_t voltage_raw,
                                                         int32_t current_limit_ma)
