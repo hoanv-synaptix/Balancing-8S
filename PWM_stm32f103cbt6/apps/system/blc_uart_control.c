@@ -1,6 +1,7 @@
 #include "blc_uart_control.h"
 
 #include "blc_control.h"
+#include "blc_v4_observer.h"
 #include "blc_service.h"
 #include "dcdc_current.h"
 #include "dcdc_power.h"
@@ -102,6 +103,7 @@ static void print_blc_status(void)
 {
     const BLC_Control_t *state = BLC_Control_GetState();
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+    const BLC_V4_PulseRecord_t *v4 = BLC_V4_GetRecord();
     DCDC_PowerStatus_t dcdc_status = {0};
 
     if (state == NULL) {
@@ -115,7 +117,8 @@ static void print_blc_status(void)
          "max_cell=%u max=%umV delta=%umV time=%lums elapsed=%lums "
          "scans=%lu dcdc=%u fault=%u duty=%u iref=%ld ilim=%ld "
          "protection=%u/%u last_protection=%u lockout=%u recovery_ms=%lu "
-         "adc_errors=%lu route_errors=%lu\r\n",
+         "adc_errors=%lu route_errors=%lu scan_gen=%lu v4_state=%u "
+         "v4_pulse=%lu v4_valid=%u v4_flags=0x%08lx\r\n",
          (unsigned)state->state,
          (unsigned)(state->target_index + 1u),
          (unsigned)state->measurement_channel,
@@ -153,7 +156,12 @@ static void print_blc_status(void)
          (unsigned)dcdc_status.protection_lockout,
          (unsigned long)dcdc_status.recovery_remaining_ms,
          (unsigned long)state->adc_error_count,
-         (unsigned long)state->route_error_count);
+         (unsigned long)state->route_error_count,
+         (unsigned long)state->scan_generation,
+         (unsigned)BLC_V4_GetState(),
+         (unsigned long)(v4 != NULL ? v4->pulse_id : 0u),
+         (unsigned)(v4 != NULL && v4->response_valid),
+         (unsigned long)(v4 != NULL ? v4->learning_flags : 0u));
 }
 
 static void process_blc_command(char *line)
@@ -496,6 +504,7 @@ static void print_dcdc_trace_sample(void)
     const bool has_voltage = dcdc_voltage_get_sample(&voltage_sample);
     const BLC_Control_t *blc = BLC_Control_GetState();
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+    const BLC_V4_PulseRecord_t *v4 = BLC_V4_GetRecord();
     const int32_t iref = has_status ? status.current_reference_ma : 0;
     const int32_t vset = has_config ? config.voltage_setpoint_mv : 0;
     const int32_t iout = has_current ? current_sample.current_ma : 0;
@@ -602,6 +611,65 @@ static void print_dcdc_trace_sample(void)
         (void)logger_write(line);
         (void)snprintf(line, sizeof(line), ">dcdc_fault:%u\r\n",
                        (unsigned)(has_status ? status.fault : 0u));
+        (void)logger_write(line);
+    }
+    if (v4 != NULL) {
+        (void)snprintf(line, sizeof(line), ">v4_active:%u\r\n",
+                       (unsigned)(BLC_V4_GetState() != BLC_V4_IDLE));
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_pulse_id:%lu\r\n",
+                       (unsigned long)v4->pulse_id);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_target_cell:%u\r\n",
+                       (unsigned)v4->target_cell);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_vref_before_mv:%ld\r\n",
+                       (long)v4->vref_before_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_vtarget_locked_mv:%ld\r\n",
+                       (long)v4->vtarget_locked_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_vcell_before_mv:%ld\r\n",
+                       (long)v4->vcell_before_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_vcell_after_mv:%ld\r\n",
+                       (long)v4->vcell_after_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_error_before_mv:%ld\r\n",
+                       (long)v4->error_before_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_error_after_mv:%ld\r\n",
+                       (long)v4->error_after_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_improvement_mv:%ld\r\n",
+                       (long)v4->improvement_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_q_mA_us:%lld\r\n",
+                       (long long)v4->charge.q_mA_us);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_q_as_x1000:%lld\r\n",
+                       (long long)(v4->charge.q_mA_us / 1000000LL));
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_current_avg_ma:%ld\r\n",
+                       (long)v4->charge.current_avg_ma);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_current_min_ma:%ld\r\n",
+                       (long)v4->charge.current_min_ma);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_current_max_ma:%ld\r\n",
+                       (long)v4->charge.current_max_ma);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_delta_vref_mv:%ld\r\n",
+                       (long)v4->delta_vref_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_response_valid:%u\r\n",
+                       (unsigned)v4->response_valid);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_learning_flags:%lu\r\n",
+                       (unsigned long)v4->learning_flags);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v4_scan_generation:%lu\r\n",
+                       (unsigned long)(blc != NULL ? blc->scan_generation : 0u));
         (void)logger_write(line);
     }
 }

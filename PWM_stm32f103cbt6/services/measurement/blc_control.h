@@ -69,6 +69,7 @@ typedef struct
     uint32_t balance_time_ms;
     uint32_t balance_elapsed_ms;
     uint32_t scan_count;
+    uint32_t scan_generation;
     uint16_t cell_raw[BLC_CONTROL_CELL_COUNT];
     uint16_t cell_voltage_mv[BLC_CONTROL_CELL_COUNT];
     uint8_t cell_valid_mask;

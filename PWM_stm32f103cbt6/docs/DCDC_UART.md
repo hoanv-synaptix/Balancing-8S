@@ -170,6 +170,46 @@ If the new scan still has `delta > DELTA_THRESHOLD`, the lowest cell is
 selected again for the next balance session. If the delta is within the threshold, the
 balance session completes.
 
+## V4.0 pulse observer
+
+V4.0 is observation only. It does not change the V3 balance decision, pulse
+time, current limit, route selection, or stop conditions. During each timed
+PACK -> CELL pulse it records signed charge using `mA*us`:
+
+```text
+PACK -> CELL = positive current
+CELL -> PACK = negative current
+Qpulse = sum(current_mA * 100 us)
+```
+
+Capture starts immediately before DCDC start and continues after PWM is off
+until three consecutive samples are below 50 mA, or for a maximum decay
+window of 10 ms. A decay timeout is recorded as a learning flag; it does not
+by itself fault the power stage.
+
+After the 1000 ms V3 relaxation period, the next full scan completes the
+record. The target is locked before the pulse and the reference is the median
+of the other seven cells:
+
+```text
+Vtarget_locked = median(other_cells) - 10 mV
+improvement    = error_before - error_after
+```
+
+No EMA, confidence score, Q estimator, adaptive gain, or nonvolatile model is
+implemented in V4.0. Use the normal Teleplot trace command while commissioning:
+
+```text
+DCDC TRACE ON 20
+DCDC TRACE OFF
+```
+
+The trace adds `v4_*` variables including `v4_q_mA_us`, current min/average/max,
+before/after cell voltage, improvement, reference shift, response validity,
+learning flags, and scan generation. A complete pulse is also written as one
+`[I] [BLCV4]` log record after the post-relax scan. A nonzero learning flag or
+`v4_response_valid=0` means the record must not be used for later model tuning.
+
 ## Grouped DCDC setup commands
 
 The recommended commissioning command for current control is:

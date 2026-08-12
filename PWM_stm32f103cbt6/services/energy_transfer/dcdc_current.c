@@ -10,6 +10,21 @@ static volatile uint32_t s_sequence;
 static volatile uint32_t s_timestamp_us;
 static DCDC_AdcCalibration_t s_calibration;
 static volatile int32_t s_current_ma_per_raw_q16;
+static volatile bool s_capture_active;
+static volatile bool s_capture_decay;
+static volatile bool s_capture_decay_complete;
+static volatile uint32_t s_capture_decay_samples;
+static volatile uint32_t s_capture_decay_duration_us;
+static volatile int64_t s_capture_q_mA_us;
+static volatile int64_t s_capture_current_sum_ma;
+static volatile int32_t s_capture_current_min_ma;
+static volatile int32_t s_capture_current_max_ma;
+static volatile uint32_t s_capture_sample_count;
+static volatile uint32_t s_capture_duration_us;
+static volatile uint32_t s_capture_flags;
+
+#define DCDC_CHARGE_SAMPLE_DT_US \
+    (DCDC_CONTROL_LOOP_PERIOD_NS / 1000UL)
 
 static void dcdc_current_prepare_fast_scale(void)
 {
@@ -23,12 +38,33 @@ static void dcdc_current_prepare_fast_scale(void)
         vdda_uv, &s_calibration);
 }
 
+static int32_t dcdc_current_raw_to_ma_signed(uint16_t raw)
+{
+    const int32_t corrected_raw = (int32_t)raw -
+                                  s_calibration.current_offset_raw;
+    return (int32_t)(((int64_t)corrected_raw *
+                      s_current_ma_per_raw_q16) >> 16) *
+                      DCDC_TRANSFER_CURRENT_SIGN;
+}
+
 /** @brief Initialize PA7 current acquisition in the stopped state. */
 void dcdc_current_init(void)
 {
     s_running = false;
     s_sequence = 0U;
     s_timestamp_us = 0U;
+    s_capture_active = false;
+    s_capture_decay = false;
+    s_capture_decay_complete = false;
+    s_capture_decay_samples = 0U;
+    s_capture_decay_duration_us = 0U;
+    s_capture_q_mA_us = 0;
+    s_capture_current_sum_ma = 0;
+    s_capture_current_min_ma = 0;
+    s_capture_current_max_ma = 0;
+    s_capture_sample_count = 0U;
+    s_capture_duration_us = 0U;
+    s_capture_flags = 0U;
     s_calibration.vdda_uv = adc_get_vdd_uv();
     s_calibration.current_offset_raw = 0;
     s_calibration.current_gain_num = DCDC_PA7_CURRENT_CORRECTION_NUM;
@@ -78,6 +114,48 @@ void dcdc_current_publish_raw(uint16_t raw, uint32_t timestamp_us)
     g_bms.adc_dcdc_current = (int16_t)raw;
     s_sequence++;
     s_timestamp_us = timestamp_us;
+
+    if (s_capture_active) {
+        if (s_current_ma_per_raw_q16 <= 0) {
+            s_capture_flags |= DCDC_CHARGE_CAPTURE_FLAG_INVALID_SAMPLE;
+            return;
+        }
+        const int32_t current_ma = dcdc_current_raw_to_ma_signed(raw);
+        if (current_ma < 0) {
+            s_capture_flags |= DCDC_CHARGE_CAPTURE_FLAG_REVERSE_CURRENT;
+        }
+        s_capture_q_mA_us += (int64_t)current_ma *
+                             (int64_t)DCDC_CHARGE_SAMPLE_DT_US;
+        s_capture_current_sum_ma += current_ma;
+        if (s_capture_sample_count == 0U ||
+            current_ma < s_capture_current_min_ma) {
+            s_capture_current_min_ma = current_ma;
+        }
+        if (s_capture_sample_count == 0U ||
+            current_ma > s_capture_current_max_ma) {
+            s_capture_current_max_ma = current_ma;
+        }
+        s_capture_sample_count++;
+        s_capture_duration_us += DCDC_CHARGE_SAMPLE_DT_US;
+
+        if (s_capture_decay) {
+            s_capture_decay_duration_us += DCDC_CHARGE_SAMPLE_DT_US;
+            const int32_t magnitude = (current_ma < 0) ? -current_ma : current_ma;
+            if (magnitude < DCDC_V4_DECAY_ZERO_CURRENT_MA) {
+                s_capture_decay_samples++;
+                if (s_capture_decay_samples >= DCDC_V4_DECAY_ZERO_SAMPLES) {
+                    s_capture_decay_complete = true;
+                }
+            } else {
+                s_capture_decay_samples = 0U;
+            }
+            if (s_capture_decay_duration_us >=
+                DCDC_V4_DECAY_TIMEOUT_MS * 1000UL) {
+                s_capture_flags |= DCDC_CHARGE_CAPTURE_FLAG_DECAY_TIMEOUT;
+                s_capture_decay_complete = true;
+            }
+        }
+    }
 }
 
 /** @brief Read the latest calibrated PA7 current sample. */
@@ -144,4 +222,59 @@ int32_t dcdc_current_get_measurable_max_ma(void)
 bool dcdc_current_is_calibrated(void)
 {
     return s_calibration.valid != 0U && s_calibration.current_gain_den != 0;
+}
+
+void DCDC_ChargeCaptureBegin(void)
+{
+    s_capture_active = true;
+    s_capture_decay = false;
+    s_capture_decay_complete = false;
+    s_capture_decay_samples = 0U;
+    s_capture_decay_duration_us = 0U;
+    s_capture_q_mA_us = 0;
+    s_capture_current_sum_ma = 0;
+    s_capture_current_min_ma = 0;
+    s_capture_current_max_ma = 0;
+    s_capture_sample_count = 0U;
+    s_capture_duration_us = 0U;
+    s_capture_flags = 0U;
+}
+
+void DCDC_ChargeCaptureBeginDecay(void)
+{
+    if (s_capture_active && !s_capture_decay) {
+        s_capture_decay = true;
+        s_capture_decay_complete = false;
+        s_capture_decay_samples = 0U;
+        s_capture_decay_duration_us = 0U;
+    }
+}
+
+bool DCDC_ChargeCaptureDecayComplete(void)
+{
+    return !s_capture_active || !s_capture_decay ||
+           s_capture_decay_complete;
+}
+
+bool DCDC_ChargeCaptureSnapshot(DCDC_ChargeSnapshot_t *snapshot)
+{
+    if (snapshot == NULL || !s_capture_active) {
+        return false;
+    }
+    snapshot->q_mA_us = s_capture_q_mA_us;
+    snapshot->current_avg_ma = (s_capture_sample_count == 0U) ? 0 :
+        (int32_t)(s_capture_current_sum_ma / (int64_t)s_capture_sample_count);
+    snapshot->current_min_ma = s_capture_current_min_ma;
+    snapshot->current_max_ma = s_capture_current_max_ma;
+    snapshot->sample_count = s_capture_sample_count;
+    snapshot->duration_us = s_capture_duration_us;
+    snapshot->flags = s_capture_flags;
+    return true;
+}
+
+void DCDC_ChargeCaptureEnd(DCDC_ChargeSnapshot_t *snapshot)
+{
+    (void)DCDC_ChargeCaptureSnapshot(snapshot);
+    s_capture_active = false;
+    s_capture_decay = false;
 }

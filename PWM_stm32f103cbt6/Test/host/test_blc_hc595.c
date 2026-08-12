@@ -35,6 +35,12 @@ HAL_StatusTypeDef HC595_Init(HC595_HandleTypeDef *dev)
     return HAL_OK;
 }
 
+void HC595_SetOutputEnable(HC595_HandleTypeDef *dev, bool enable)
+{
+    (void)dev;
+    (void)enable;
+}
+
 HAL_StatusTypeDef HC595_WritePhysical16(HC595_HandleTypeDef *dev,
                                         uint16_t physical_value)
 {

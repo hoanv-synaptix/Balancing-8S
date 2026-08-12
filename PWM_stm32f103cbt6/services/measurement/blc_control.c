@@ -5,6 +5,7 @@
 #include "logger.h"
 #include "main.h"
 #include "dcdc_power.h"
+#include "blc_v4_observer.h"
 
 static BLC_Control_t s_control;
 static void enter_fault(void);
@@ -66,6 +67,7 @@ static void enter_fault(void)
     }
 
     BLC_Service_ForceSafeState();
+    BLC_V4_Abort(BLC_V4_FLAG_DCDC_FAULT | BLC_V4_FLAG_ROUTE_FAULT);
     s_control.state = BLC_CONTROL_FAULT;
     s_control.measurement_stop_requested = false;
     s_control.waiting_power_safe = false;
@@ -103,6 +105,10 @@ static void finish_cell_scan(void)
     g_bms.cell_voltage_diff_mv = (uint16_t)
         (g_bms.cell_voltage_max_mv - g_bms.cell_voltage_min_mv);
     g_bms.cell_max_idx = max_index;
+    s_control.scan_generation++;
+    BLC_V4_OnScanComplete(s_control.cell_voltage_mv,
+                          s_control.cell_valid_mask,
+                          s_control.scan_generation);
 
     LOGI("BLC", "scan complete valid=0x%02x min_cell=%u min=%umV "
          "max_cell=%u max=%umV delta=%umV\r\n",
@@ -122,6 +128,7 @@ void BLC_Control_Init(void)
     s_control.balance_time_ms = 0u;
     s_control.balance_elapsed_ms = 0u;
     s_control.scan_count = 0u;
+    s_control.scan_generation = 0u;
     s_control.target_index = 0u;
     s_control.max_index = 0u;
     s_control.measurement_channel = 0u;
@@ -136,6 +143,7 @@ void BLC_Control_Init(void)
     s_control.measurement_auto_channel = 0u;
     s_control.measurement_auto_interval_ms = 0u;
     s_control.measurement_auto_next_ms = 0u;
+    BLC_V4_Init();
     s_control.balance_active = false;
     s_control.balance_stop_requested = false;
     s_control.cell_valid_mask = 0u;
@@ -780,12 +788,19 @@ void BLC_Control_Process(uint32_t now_ms)
 
     case BLC_CONTROL_BALANCE_ROUTE_START:
         if (s_control.balance_stop_requested) {
+            BLC_V4_Abort(BLC_V4_FLAG_ROUTE_FAULT);
             s_control.balance_active = false;
             s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
             break;
         }
         if (BLC_GetOwner(route) != BLC_OWNER_NONE || !BLC_IsIdle(route)) {
             break;
+        }
+        if (!BLC_V4_Prepare((uint8_t)(s_control.target_index + 1u),
+                            s_control.cell_voltage_mv,
+                            s_control.cell_valid_mask,
+                            s_control.scan_generation)) {
+            LOGW("BLCV4", "pulse prepare unavailable; V3 continues\r\n");
         }
         {
             const BLC_Result_t result = BLC_Service_StartCell(
@@ -812,6 +827,7 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         if (s_control.balance_stop_requested) {
+            BLC_V4_Abort(BLC_V4_FLAG_ROUTE_FAULT);
             s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
             break;
         }
@@ -819,7 +835,9 @@ void BLC_Control_Process(uint32_t now_ms)
             (BLC_GetLogicalOutput(route) & BLC_BIT_EN) == 0u) {
             break;
         }
+        BLC_V4_PulseStart();
         if (!DCDC_PowerRequestStart()) {
+            BLC_V4_Abort(BLC_V4_FLAG_DCDC_FAULT);
             enter_fault();
             break;
         }
@@ -846,8 +864,10 @@ void BLC_Control_Process(uint32_t now_ms)
                     (dcdc_status.fault == DCDC_FAULT_OVERVOLTAGE ||
                      dcdc_status.fault == DCDC_FAULT_OVERCURRENT);
                 if (!recoverable_protection) {
+                    BLC_V4_MarkInvalid(BLC_V4_FLAG_DCDC_FAULT);
                     enter_fault();
                 } else {
+                    BLC_V4_MarkInvalid(BLC_V4_FLAG_OVP_OCP);
                     s_control.balance_stop_requested = true;
                     s_control.state = BLC_CONTROL_BALANCE_POWER_STOP;
                 }
@@ -882,6 +902,7 @@ void BLC_Control_Process(uint32_t now_ms)
             }
             break;
         }
+        BLC_V4_PulseStop();
         s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
         s_control.state_started_ms = now_ms;
         break;
@@ -915,6 +936,7 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         if (s_control.balance_stop_requested) {
+            BLC_V4_Abort(BLC_V4_FLAG_ROUTE_FAULT);
             s_control.balance_active = false;
             s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
             break;

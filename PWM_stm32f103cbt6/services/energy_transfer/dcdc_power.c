@@ -499,6 +499,13 @@ void DCDC_PowerProcess(uint32_t now_ms)
         (void)DCDC_ControllerSetCurrentReference(0);
         (void)phase_pwm_set_duty_permille(DCDC_DUTY_MIN_PERMILLE);
         (void)phase_pwm_stop();
+        DCDC_ChargeCaptureBeginDecay();
+        if (!DCDC_ChargeCaptureDecayComplete()) {
+            s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
+            s_status.current_reference_ma = 0;
+            s_status.current_reference_limit_ma = 0;
+            return;
+        }
         dcdc_voltage_stop();
         s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
         s_status.current_reference_ma = 0;

@@ -67,6 +67,7 @@
 /* Optional production correction applied after the physical conversion. */
 #define DCDC_PA7_CURRENT_CORRECTION_NUM   1L
 #define DCDC_PA7_CURRENT_CORRECTION_DEN   1L
+#define DCDC_TRANSFER_CURRENT_SIGN       1L
 
 #define DCDC_ADC_STALE_TIMEOUT_US        20000UL
 #define DCDC_SUPERVISOR_PERIOD_MS        1UL
@@ -112,6 +113,13 @@
 #define DCDC_DEFAULT_CURRENT_KI          200L
 #define DCDC_DEFAULT_VOLTAGE_KP          350L
 #define DCDC_DEFAULT_VOLTAGE_KI          80000L
+
+#define DCDC_CHARGE_CAPTURE_FLAG_DECAY_TIMEOUT   (1UL << 0)
+#define DCDC_CHARGE_CAPTURE_FLAG_REVERSE_CURRENT (1UL << 1)
+#define DCDC_CHARGE_CAPTURE_FLAG_INVALID_SAMPLE  (1UL << 2)
+#define DCDC_V4_DECAY_ZERO_CURRENT_MA            50L
+#define DCDC_V4_DECAY_ZERO_SAMPLES               3U
+#define DCDC_V4_DECAY_TIMEOUT_MS                 10UL
 
 typedef struct
 {
