@@ -210,6 +210,13 @@ learning flags, and scan generation. A complete pulse is also written as one
 `[I] [BLCV4]` log record after the post-relax scan. A nonzero learning flag or
 `v4_response_valid=0` means the record must not be used for later model tuning.
 
+V4.1 observes valid V4.0 records with fixed-point EMA only. It reports
+`v41_q_ema_mA_us`, `v41_improvement_ema_mv`, and
+`v41_response_ema_x1e9`, plus valid/rejected counters and response min/max.
+Rejected records do not change the EMA. The state is RAM-only and resets on
+firmware boot. V4.1 never changes DCDC current, PWM duty, route selection, or
+the V3 balance time.
+
 ## Grouped DCDC setup commands
 
 The recommended commissioning command for current control is:

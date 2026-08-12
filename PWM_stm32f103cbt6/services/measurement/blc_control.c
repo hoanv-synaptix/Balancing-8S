@@ -6,6 +6,7 @@
 #include "main.h"
 #include "dcdc_power.h"
 #include "blc_v4_observer.h"
+#include "blc_v41_observer.h"
 
 static BLC_Control_t s_control;
 static void enter_fault(void);
@@ -109,6 +110,9 @@ static void finish_cell_scan(void)
     BLC_V4_OnScanComplete(s_control.cell_voltage_mv,
                           s_control.cell_valid_mask,
                           s_control.scan_generation);
+    if (BLC_V4_GetState() == BLC_V4_EVALUATE) {
+        BLC_V41_ProcessRecord(BLC_V4_GetRecord());
+    }
 
     LOGI("BLC", "scan complete valid=0x%02x min_cell=%u min=%umV "
          "max_cell=%u max=%umV delta=%umV\r\n",
@@ -144,6 +148,7 @@ void BLC_Control_Init(void)
     s_control.measurement_auto_interval_ms = 0u;
     s_control.measurement_auto_next_ms = 0u;
     BLC_V4_Init();
+    BLC_V41_Init();
     s_control.balance_active = false;
     s_control.balance_stop_requested = false;
     s_control.cell_valid_mask = 0u;

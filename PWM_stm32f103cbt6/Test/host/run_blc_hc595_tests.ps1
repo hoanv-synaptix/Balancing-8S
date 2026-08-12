@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Resolve-Path (Join-Path $PSScriptRoot '../..')
 $out = Join-Path $PSScriptRoot 'blc_hc595_tests.exe'
 $dcdc_out = Join-Path $PSScriptRoot 'dcdc_foundation_tests.exe'
+$v41_out = Join-Path $PSScriptRoot 'blc_v41_tests.exe'
 $gcc = (Get-Command gcc).Source
 
 & $gcc `
@@ -37,5 +38,19 @@ if ($LASTEXITCODE -ne 0) {
 & $dcdc_out
 if ($LASTEXITCODE -ne 0) {
     throw "DCDC foundation tests failed with exit code $LASTEXITCODE"
+}
+
+& $gcc `
+    '-std=c11' '-Wall' '-Wextra' '-Werror' `
+    "-I${PSScriptRoot}/host_hal" `
+    "-I${root}/services/measurement" `
+    "-I${root}/services/energy_transfer" `
+    "${PSScriptRoot}/test_blc_v41.c" `
+    "${root}/services/measurement/blc_v41_observer.c" `
+    '-o' $v41_out
+
+& $v41_out
+if ($LASTEXITCODE -ne 0) {
+    throw "BLC V4.1 host tests failed with exit code $LASTEXITCODE"
 }
 Write-Host "DCDC foundation host tests: PASS"

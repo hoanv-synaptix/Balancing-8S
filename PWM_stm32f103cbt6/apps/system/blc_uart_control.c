@@ -2,6 +2,7 @@
 
 #include "blc_control.h"
 #include "blc_v4_observer.h"
+#include "blc_v41_observer.h"
 #include "blc_service.h"
 #include "dcdc_current.h"
 #include "dcdc_power.h"
@@ -104,6 +105,7 @@ static void print_blc_status(void)
     const BLC_Control_t *state = BLC_Control_GetState();
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
     const BLC_V4_PulseRecord_t *v4 = BLC_V4_GetRecord();
+    const BLC_V41_Observer_t *v41 = BLC_V41_GetStatus();
     DCDC_PowerStatus_t dcdc_status = {0};
 
     if (state == NULL) {
@@ -162,6 +164,17 @@ static void print_blc_status(void)
          (unsigned long)(v4 != NULL ? v4->pulse_id : 0u),
          (unsigned)(v4 != NULL && v4->response_valid),
          (unsigned long)(v4 != NULL ? v4->learning_flags : 0u));
+    if (v41 != NULL) {
+        LOGI("BLC", "v41 valid=%lu rejected=%lu q_ema=%lld "
+             "improvement_ema=%ld response_ema=%lld quality=%u flags=0x%08lx\r\n",
+             (unsigned long)v41->valid_count,
+             (unsigned long)v41->rejected_count,
+             (long long)v41->q_ema_mA_us,
+             (long)v41->improvement_ema_mv,
+             (long long)v41->response_ema_x1e9,
+             v41->quality_valid ? 1U : 0U,
+             (unsigned long)v41->last_learning_flags);
+    }
 }
 
 static void process_blc_command(char *line)
@@ -505,6 +518,7 @@ static void print_dcdc_trace_sample(void)
     const BLC_Control_t *blc = BLC_Control_GetState();
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
     const BLC_V4_PulseRecord_t *v4 = BLC_V4_GetRecord();
+    const BLC_V41_Observer_t *v41 = BLC_V41_GetStatus();
     const int32_t iref = has_status ? status.current_reference_ma : 0;
     const int32_t vset = has_config ? config.voltage_setpoint_mv : 0;
     const int32_t iout = has_current ? current_sample.current_ma : 0;
@@ -670,6 +684,41 @@ static void print_dcdc_trace_sample(void)
         (void)logger_write(line);
         (void)snprintf(line, sizeof(line), ">v4_scan_generation:%lu\r\n",
                        (unsigned long)(blc != NULL ? blc->scan_generation : 0u));
+        (void)logger_write(line);
+    }
+    if (v41 != NULL) {
+        (void)snprintf(line, sizeof(line), ">v41_active:%u\r\n",
+                       (unsigned)v41->initialized);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_valid_count:%lu\r\n",
+                       (unsigned long)v41->valid_count);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_rejected_count:%lu\r\n",
+                       (unsigned long)v41->rejected_count);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_q_ema_mA_us:%lld\r\n",
+                       (long long)v41->q_ema_mA_us);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_improvement_ema_mv:%ld\r\n",
+                       (long)v41->improvement_ema_mv);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_response_ema_x1e9:%lld\r\n",
+                       (long long)v41->response_ema_x1e9);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_response_min_x1e9:%ld\r\n",
+                       (long)v41->response_min_x1e9);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_response_max_x1e9:%ld\r\n",
+                       (long)v41->response_max_x1e9);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_quality_valid:%u\r\n",
+                       (unsigned)v41->quality_valid);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_last_pulse_id:%lu\r\n",
+                       (unsigned long)v41->last_pulse_id);
+        (void)logger_write(line);
+        (void)snprintf(line, sizeof(line), ">v41_last_learning_flags:%lu\r\n",
+                       (unsigned long)v41->last_learning_flags);
         (void)logger_write(line);
     }
 }
