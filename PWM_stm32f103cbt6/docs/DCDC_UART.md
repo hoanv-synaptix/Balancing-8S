@@ -162,6 +162,10 @@ HC595 route â†’ EN ON â†’ DCDC PWM start â†’ CC/CV soft-start
 â†’ balance session timeout â†’ DCDC PWM OFF â†’ EN OFF â†’ route clear â†’ rescan
 ```
 
+After PWM and route teardown, the controller waits the configured 1000 ms
+balance relaxation period before starting the next full cell scan. The next
+session always selects the lowest cell from that new scan.
+
 If the new scan still has `delta > DELTA_THRESHOLD`, the lowest cell is
 selected again for the next balance session. If the delta is within the threshold, the
 balance session completes.
@@ -342,6 +346,7 @@ The prefixes group related signals in the Teleplot variable list:
 >cv_vout:<mV>
 >cv_error:<mV>
 >ctrl_ilim:<mA>
+>ctrl_iref:<mA>
 >ctrl_duty:<permille>
 >ctrl_mode:<number>
 >ctrl_state:<number>

@@ -522,6 +522,9 @@ static void print_dcdc_trace_sample(void)
     (void)snprintf(line, sizeof(line), ">ctrl_ilim:%ld\r\n",
                    (long)(has_status ? status.current_reference_limit_ma : 0));
     (void)logger_write(line);
+    (void)snprintf(line, sizeof(line), ">ctrl_iref:%ld\r\n",
+                   (long)iref);
+    (void)logger_write(line);
     (void)snprintf(line, sizeof(line), ">ctrl_duty:%u\r\n",
                    (unsigned)(has_status ? status.duty_permille : 0U));
     (void)logger_write(line);

@@ -1,4 +1,5 @@
 #include "blc_service.h"
+#include "blc_control.h"
 #include "main.h"
 #include "blc_test.h"
 #include "phase_pwm.h"
@@ -38,7 +39,8 @@ BLC_Result_t BLC_Service_Init(void)
         return BLC_DRIVER_ERROR;
     }
 
-    BLC_Result_t res = BLC_Init(&s_blc, &s_hc595, 10u);
+    BLC_Result_t res = BLC_Init(&s_blc, &s_hc595,
+                                BLC_INTER_ROUTE_DEADTIME_MS);
     if (res == BLC_OK) {
 #if BLC_FACTORY_TEST_ENABLED
         BLC_Test_Init(&s_test, &s_blc, BLC_TEST_MODE_WALKING_BIT);

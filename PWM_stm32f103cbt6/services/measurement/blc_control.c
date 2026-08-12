@@ -899,10 +899,10 @@ void BLC_Control_Process(uint32_t now_ms)
             }
         }
         s_control.state_started_ms = now_ms;
-        s_control.state = BLC_CONTROL_BALANCE_COOLDOWN;
+        s_control.state = BLC_CONTROL_BALANCE_RELAX;
         break;
 
-    case BLC_CONTROL_BALANCE_COOLDOWN:
+    case BLC_CONTROL_BALANCE_RELAX:
         if (!BLC_IsIdle(route) || BLC_GetOwner(route) != BLC_OWNER_NONE) {
             if (elapsed(now_ms, s_control.state_started_ms,
                         DCDC_STOP_TIMEOUT_MS)) {
@@ -911,7 +911,7 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         if (!elapsed(now_ms, s_control.state_started_ms,
-                     BLC_COOLDOWN_MS)) {
+                     BLC_BALANCE_RELAX_TIME_MS)) {
             break;
         }
         if (s_control.balance_stop_requested) {
@@ -925,7 +925,7 @@ void BLC_Control_Process(uint32_t now_ms)
         s_control.pending_measurement_channel = 0u;
         s_control.state_started_ms = now_ms;
         s_control.state = BLC_CONTROL_MEAS_SELECT;
-        LOGI("BLC", "balance cooldown complete; rescan start\r\n");
+        LOGI("BLC", "balance relax complete; rescan start\r\n");
         break;
 
     case BLC_CONTROL_BALANCE_COMPLETE:
