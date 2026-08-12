@@ -115,9 +115,11 @@ static void blc_on_hc595_tx_complete(HC595_HandleTypeDef *dev)
                 s_timed_ctx->owner = BLC_OWNER_NONE;
             } else if (s_timed_ctx->measurement_route_active) {
                 s_timed_ctx->measurement_route_ready = true;
+                BLC_HC595_SetOutputEnable(s_timed_ctx->driver, true);
                 s_timed_ctx->state = BLC_STATE_IDLE;
             } else {
                 s_timed_ctx->ready_for_pwm = true;
+                BLC_HC595_SetOutputEnable(s_timed_ctx->driver, true);
                 s_timed_ctx->state = BLC_STATE_BALANCING;
             }
             s_timed_ctx = NULL;
@@ -582,6 +584,9 @@ BLC_Result_t BLC_ClearMeasurementRoute(BLC_HandleTypeDef *ctx)
         return BLC_ILLEGAL_STATE;
     }
 
+    /* Hide selector transitions from the power-stage inputs. */
+    BLC_HC595_SetOutputEnable(ctx->driver, false);
+
     const uint16_t sequence[] = {
         (uint16_t)(ctx->route.low_selector | ctx->route.cell_taps |
                    ctx->route.high_selector),
@@ -653,6 +658,10 @@ BLC_Result_t BLC_BeginTeardown(BLC_HandleTypeDef *ctx)
         (ctx->state != BLC_STATE_WAIT_HIGH)) {
         return BLC_OK;
     }
+
+    /* PWM must already be off; disable HC595 outputs before clearing the
+     * active route so no intermediate selector state can reach hardware. */
+    BLC_HC595_SetOutputEnable(ctx->driver, false);
 
     const uint16_t sequence[] = {
         (uint16_t)(ctx->route.low_selector | ctx->route.cell_taps |

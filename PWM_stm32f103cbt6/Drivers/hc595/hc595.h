@@ -27,6 +27,7 @@ typedef struct HC595_HandleTypeDef
 } HC595_HandleTypeDef;
 
 HAL_StatusTypeDef HC595_Init(HC595_HandleTypeDef *dev);
+void HC595_SetOutputEnable(HC595_HandleTypeDef *dev, bool enable);
 HAL_StatusTypeDef HC595_WriteLogical16(HC595_HandleTypeDef *dev,
                                        uint16_t logical_value);
 HAL_StatusTypeDef HC595_WritePhysical16(HC595_HandleTypeDef *dev,

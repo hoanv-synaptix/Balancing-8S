@@ -29,6 +29,7 @@ typedef struct
 #define HC595_U800_Q7             ((uint16_t)(1u << 15))
 
 HAL_StatusTypeDef BLC_HC595_Init(BLC_HC595_HandleTypeDef *dev);
+void BLC_HC595_SetOutputEnable(BLC_HC595_HandleTypeDef *dev, bool enable);
 HAL_StatusTypeDef BLC_HC595_WriteLogical16(BLC_HC595_HandleTypeDef *dev,
                                            uint16_t logical_value);
 HAL_StatusTypeDef BLC_HC595_StartWriteLogical16Async(

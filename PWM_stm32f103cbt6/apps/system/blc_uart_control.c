@@ -109,7 +109,8 @@ static void print_blc_status(void)
         return;
     }
     (void)DCDC_PowerGetStatus(&dcdc_status);
-    LOGI("BLC", "status state=%u target=%u channel=%u scan=%u valid=0x%02x "
+    LOGI("BLC", "status state=%u target=%u channel=%u scan=%u auto=%u "
+         "auto_ms=%lums meas_auto=%u meas_ch=%u meas_ms=%lums valid=0x%02x "
          "owner=%u logical=0x%04x en=%u min_cell=%u min=%umV "
          "max_cell=%u max=%umV delta=%umV time=%lums elapsed=%lums "
          "scans=%lu dcdc=%u fault=%u duty=%u iref=%ld ilim=%ld "
@@ -119,6 +120,11 @@ static void print_blc_status(void)
          (unsigned)(state->target_index + 1u),
          (unsigned)state->measurement_channel,
          (unsigned)state->scan_active,
+         (unsigned)state->scan_auto,
+         (unsigned long)state->scan_auto_interval_ms,
+         (unsigned)state->measurement_auto,
+         (unsigned)state->measurement_auto_channel,
+         (unsigned long)state->measurement_auto_interval_ms,
          (unsigned)state->cell_valid_mask,
          (unsigned)(route != NULL ? BLC_GetOwner(route) : BLC_OWNER_NONE),
          (unsigned)(route != NULL ? BLC_GetLogicalOutput(route) : 0u),
@@ -163,14 +169,52 @@ static void process_blc_command(char *line)
         return;
     }
 
-    if (strcmp(command, "SCAN") == 0 && next_token(&cursor) == NULL) {
-        LOGI("BLC", "scan %s\r\n",
-             BLC_Control_RequestScan() ? "accepted" : "rejected");
-        return;
+    if (strcmp(command, "SCAN") == 0) {
+        value = next_token(&cursor);
+        if (value == NULL) {
+            LOGI("BLC", "scan %s\r\n",
+                 BLC_Control_RequestScan() ? "accepted" : "rejected");
+            return;
+        }
+        if (strcmp(value, "AUTO") == 0) {
+            value = next_token(&cursor);
+            if (value != NULL && next_token(&cursor) == NULL &&
+                parse_uint32(value, &parsed)) {
+                LOGI("BLC", "scan auto interval=%lums %s\r\n",
+                     (unsigned long)parsed,
+                     BLC_Control_RequestScanAuto(parsed) ?
+                     "accepted" : "rejected");
+                return;
+            }
+        } else if (strcmp(value, "STOP") == 0 &&
+                   next_token(&cursor) == NULL) {
+            LOGI("BLC", "scan auto stop %s\r\n",
+                 BLC_Control_RequestScanAutoStop() ?
+                 "accepted" : "rejected");
+            return;
+        }
     }
 
     if (strcmp(command, "MEASURE") == 0) {
         value = next_token(&cursor);
+        if (value != NULL && strcmp(value, "AUTO") == 0) {
+            char *channel_text = next_token(&cursor);
+            char *interval_text = next_token(&cursor);
+            uint32_t channel;
+            uint32_t interval;
+            if (channel_text != NULL && interval_text != NULL &&
+                next_token(&cursor) == NULL &&
+                parse_uint32(channel_text, &channel) &&
+                parse_uint32(interval_text, &interval) && channel <= 255u) {
+                LOGI("BLC", "measurement auto cell=%lu interval=%lums %s\r\n",
+                     (unsigned long)channel,
+                     (unsigned long)interval,
+                     BLC_Control_RequestMeasurementAuto((uint8_t)channel,
+                                                         interval) ?
+                     "accepted" : "rejected");
+                return;
+            }
+        }
         if (value != NULL && strcmp(value, "STOP") == 0 &&
             next_token(&cursor) == NULL) {
             LOGI("BLC", "measurement stop %s\r\n",
@@ -220,8 +264,10 @@ static void process_blc_command(char *line)
     }
 
     if (strcmp(command, "HELP") == 0 && next_token(&cursor) == NULL) {
-        LOGI("BLC", "SCAN; STATUS; BALANCE START <10..5000ms>; "
-             "BALANCE STOP; MEASURE <1..8>; MEASURE STOP; STOP\r\n");
+        LOGI("BLC", "SCAN; SCAN AUTO <1000..60000ms>; SCAN STOP; STATUS; "
+             "BALANCE START <10..5000ms>; "
+             "BALANCE STOP; MEASURE <1..8>; "
+             "MEASURE AUTO <1..8> <1000..60000ms>; MEASURE STOP; STOP\r\n");
         return;
     }
 

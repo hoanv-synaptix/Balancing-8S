@@ -8,6 +8,7 @@
 
 static BLC_Control_t s_control;
 static void enter_fault(void);
+static bool request_measurement_cell(uint8_t channel, bool allow_auto);
 
 static bool manual_power_off(void)
 {
@@ -128,6 +129,13 @@ void BLC_Control_Init(void)
     s_control.adc_next_sample_ms = 0u;
     s_control.measurement_stop_requested = false;
     s_control.scan_active = false;
+    s_control.scan_auto = false;
+    s_control.scan_auto_interval_ms = 0u;
+    s_control.scan_auto_next_ms = 0u;
+    s_control.measurement_auto = false;
+    s_control.measurement_auto_channel = 0u;
+    s_control.measurement_auto_interval_ms = 0u;
+    s_control.measurement_auto_next_ms = 0u;
     s_control.balance_active = false;
     s_control.balance_stop_requested = false;
     s_control.cell_valid_mask = 0u;
@@ -148,7 +156,7 @@ bool BLC_Control_RequestScan(void)
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
 
     if (s_control.state == BLC_CONTROL_FAULT || route == NULL ||
-        s_control.balance_active ||
+        s_control.balance_active || s_control.measurement_auto ||
         s_control.state != BLC_CONTROL_MEAS_IDLE ||
         BLC_GetOwner(route) != BLC_OWNER_NONE || !BLC_IsIdle(route)) {
         return false;
@@ -176,6 +184,53 @@ bool BLC_Control_RequestScan(void)
     return true;
 }
 
+bool BLC_Control_RequestScanAuto(uint32_t interval_ms)
+{
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+
+    if (interval_ms < BLC_SCAN_AUTO_MIN_INTERVAL_MS ||
+        interval_ms > BLC_SCAN_AUTO_MAX_INTERVAL_MS ||
+        s_control.scan_auto || s_control.state == BLC_CONTROL_FAULT ||
+        s_control.balance_active || s_control.measurement_auto ||
+        route == NULL ||
+        s_control.state != BLC_CONTROL_MEAS_IDLE ||
+        BLC_GetOwner(route) != BLC_OWNER_NONE || !BLC_IsIdle(route)) {
+        return false;
+    }
+
+    s_control.scan_auto = true;
+    s_control.scan_auto_interval_ms = interval_ms;
+    s_control.scan_auto_next_ms = HAL_GetTick();
+    if (!BLC_Control_RequestScan()) {
+        s_control.scan_auto = false;
+        s_control.scan_auto_interval_ms = 0u;
+        s_control.scan_auto_next_ms = 0u;
+        return false;
+    }
+
+    return true;
+}
+
+bool BLC_Control_RequestScanAutoStop(void)
+{
+    s_control.scan_auto = false;
+    s_control.scan_auto_interval_ms = 0u;
+    s_control.scan_auto_next_ms = 0u;
+
+    if (!s_control.scan_active) {
+        return true;
+    }
+
+    if (s_control.state == BLC_CONTROL_MEAS_IDLE) {
+        s_control.scan_active = false;
+        s_control.pending_measurement_channel = 0u;
+        s_control.waiting_power_safe = false;
+        return true;
+    }
+
+    return BLC_Control_RequestMeasurementStop();
+}
+
 bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
 {
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
@@ -184,7 +239,9 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
     if (balance_time_ms < BLC_BALANCE_TIME_MIN_MS ||
         balance_time_ms > BLC_BALANCE_TIME_MAX_MS ||
         route == NULL || s_control.state != BLC_CONTROL_MEAS_IDLE ||
-        s_control.balance_active || !cell_scan_valid() ||
+        s_control.balance_active || s_control.scan_auto ||
+        s_control.measurement_auto ||
+        !cell_scan_valid() ||
         !DCDC_PowerGetStatus(&dcdc_status) ||
         dcdc_status.state != DCDC_STATE_IDLE ||
         dcdc_status.mode != DCDC_MODE_CC_CV ||
@@ -219,7 +276,7 @@ bool BLC_Control_RequestBalanceStop(void)
     return true;
 }
 
-bool BLC_Control_RequestMeasurementCell(uint8_t channel)
+static bool request_measurement_cell(uint8_t channel, bool allow_auto)
 {
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
 
@@ -228,7 +285,8 @@ bool BLC_Control_RequestMeasurementCell(uint8_t channel)
     }
 
     if (s_control.state == BLC_CONTROL_FAULT || route == NULL ||
-        s_control.balance_active) {
+        s_control.balance_active || s_control.scan_auto ||
+        (s_control.measurement_auto && !allow_auto)) {
         return false;
     }
 
@@ -274,6 +332,36 @@ bool BLC_Control_RequestMeasurementCell(uint8_t channel)
     return true;
 }
 
+bool BLC_Control_RequestMeasurementCell(uint8_t channel)
+{
+    return request_measurement_cell(channel, false);
+}
+
+bool BLC_Control_RequestMeasurementAuto(uint8_t channel, uint32_t interval_ms)
+{
+    if (channel < 1u || channel > BLC_CONTROL_CELL_COUNT ||
+        interval_ms < BLC_SCAN_AUTO_MIN_INTERVAL_MS ||
+        interval_ms > BLC_SCAN_AUTO_MAX_INTERVAL_MS ||
+        s_control.measurement_auto || s_control.scan_auto ||
+        s_control.balance_active) {
+        return false;
+    }
+
+    s_control.measurement_auto = true;
+    s_control.measurement_auto_channel = channel;
+    s_control.measurement_auto_interval_ms = interval_ms;
+    s_control.measurement_auto_next_ms = HAL_GetTick();
+    if (!request_measurement_cell(channel, true)) {
+        s_control.measurement_auto = false;
+        s_control.measurement_auto_channel = 0u;
+        s_control.measurement_auto_interval_ms = 0u;
+        s_control.measurement_auto_next_ms = 0u;
+        return false;
+    }
+
+    return true;
+}
+
 bool BLC_Control_RequestMeasurementStop(void)
 {
     if (s_control.state == BLC_CONTROL_FAULT) {
@@ -283,6 +371,11 @@ bool BLC_Control_RequestMeasurementStop(void)
     if (s_control.balance_active) {
         return BLC_Control_RequestBalanceStop();
     }
+
+    s_control.measurement_auto = false;
+    s_control.measurement_auto_channel = 0u;
+    s_control.measurement_auto_interval_ms = 0u;
+    s_control.measurement_auto_next_ms = 0u;
 
     if (!DCDC_PowerIsSafeToMeasure()) {
         (void)DCDC_PowerRequestMeasurementGap();
@@ -399,6 +492,28 @@ void BLC_Control_Process(uint32_t now_ms)
 
     switch (s_control.state) {
     case BLC_CONTROL_MEAS_IDLE:
+        if (s_control.scan_auto && !s_control.scan_active &&
+            !s_control.balance_active &&
+            deadline_reached(now_ms, s_control.scan_auto_next_ms)) {
+            if (!BLC_Control_RequestScan()) {
+                s_control.scan_auto = false;
+                s_control.scan_auto_interval_ms = 0u;
+                s_control.scan_auto_next_ms = 0u;
+                LOGW("BLC", "auto scan stopped: scan request rejected\r\n");
+            }
+        }
+        if (s_control.measurement_auto && !s_control.scan_active &&
+            !s_control.balance_active &&
+            deadline_reached(now_ms, s_control.measurement_auto_next_ms)) {
+            if (!request_measurement_cell(s_control.measurement_auto_channel,
+                                           true)) {
+                s_control.measurement_auto = false;
+                s_control.measurement_auto_channel = 0u;
+                s_control.measurement_auto_interval_ms = 0u;
+                s_control.measurement_auto_next_ms = 0u;
+                LOGW("BLC", "auto measurement stopped: request rejected\r\n");
+            }
+        }
         /* UART owns the transition. A request received while DCDC was
          * running resumes only after a safe measurement gap. */
         if (s_control.waiting_power_safe &&
@@ -560,7 +675,7 @@ void BLC_Control_Process(uint32_t now_ms)
             }
             /* Manual measurement holds the passive route. Automated scan
              * always clears it before selecting the next cell. */
-            if (s_control.scan_active ||
+            if (s_control.scan_active || s_control.measurement_auto ||
                 s_control.pending_measurement_channel != 0u) {
                 s_control.state = BLC_CONTROL_MEAS_CLEAR;
                 s_control.state_started_ms = now_ms;
@@ -630,6 +745,10 @@ void BLC_Control_Process(uint32_t now_ms)
                      (unsigned)pending_channel);
             } else {
                 s_control.state = BLC_CONTROL_MEAS_IDLE;
+                if (s_control.measurement_auto) {
+                    s_control.measurement_auto_next_ms = now_ms +
+                                                         s_control.measurement_auto_interval_ms;
+                }
                 if (!s_control.scan_active &&
                     s_control.cell_valid_mask ==
                     (uint8_t)((1u << BLC_CONTROL_CELL_COUNT) - 1u)) {
@@ -639,6 +758,10 @@ void BLC_Control_Process(uint32_t now_ms)
                     s_control.scan_active = false;
                     s_control.scan_count++;
                     finish_cell_scan();
+                    if (s_control.scan_auto) {
+                        s_control.scan_auto_next_ms = now_ms +
+                                                     s_control.scan_auto_interval_ms;
+                    }
                     if (s_control.balance_active) {
                         if (s_control.balance_stop_requested ||
                             s_control.max_raw <= BLC_EMPTY_PACK_MAX_RAW ||

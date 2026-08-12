@@ -62,10 +62,13 @@ off, clears the route, and scans the cells again.
 | `DCDC DEFAULT` | Restore compile-time DCDC defaults while idle. |
 | `DCDC HELP` | Print DCDC command summary. |
 | `BLC SCAN` | Measure Cell 1..8 sequentially. |
+| `BLC SCAN AUTO <1000..60000>` | Repeat a complete cell scan at the selected interval in ms. |
+| `BLC SCAN STOP` | Stop automatic scanning and safely clear the active route. |
 | `BLC STATUS` | Print BLC, cell, route, and DCDC balance status. |
 | `BLC BALANCE START <10..5000>` | Start a timed PACK â†’ CELL balance balance session in ms. |
 | `BLC BALANCE STOP` | Stop the current balance balance session safely. |
 | `BLC MEASURE <1..8>` | Measure and hold one selected cell route. |
+| `BLC MEASURE AUTO <1..8> <1000..60000>` | Repeat one-cell measurement at the selected interval in ms. |
 | `BLC MEASURE STOP` | Clear a manually selected measurement route. |
 | `BLC STOP` | Alias for stopping measurement or balance. |
 | `BLC HELP` | Print BLC command summary. |
@@ -111,6 +114,33 @@ The scan invalidates the old `cell_valid_mask`, measures Cell 1 through Cell
 ```text
 cell_valid_mask = 0xFF
 ```
+
+For continuous monitoring while DCDC is idle:
+
+```text
+BLC SCAN AUTO 1000
+BLC STATUS
+BLC SCAN STOP
+```
+
+`BLC SCAN AUTO 1000` starts one complete scan immediately, then schedules the
+next scan 1000 ms after the previous scan has completed. Automatic scanning is
+not allowed during balancing or manual cell measurement. `BLC SCAN STOP`
+stops future scans and, if a scan is in progress, lets the control state
+machine clear the route safely before returning idle.
+
+To monitor one cell continuously:
+
+```text
+BLC MEASURE AUTO 3 1000
+BLC STATUS
+BLC MEASURE STOP
+```
+
+Each cycle selects only the requested cell, waits for ADC settling, takes the
+configured ADC samples, clears the route completely, then waits for the
+interval. The route is never held between cycles. This mode is mutually
+exclusive with scan auto, manual measurement, and balance.
 
 ### Start and stop automatic balance
 

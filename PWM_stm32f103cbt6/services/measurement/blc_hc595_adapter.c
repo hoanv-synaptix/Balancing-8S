@@ -61,6 +61,13 @@ HAL_StatusTypeDef BLC_HC595_Init(BLC_HC595_HandleTypeDef *dev)
     return HC595_Init(dev->driver);
 }
 
+void BLC_HC595_SetOutputEnable(BLC_HC595_HandleTypeDef *dev, bool enable)
+{
+    if ((dev != NULL) && (dev->driver != NULL)) {
+        HC595_SetOutputEnable(dev->driver, enable);
+    }
+}
+
 HAL_StatusTypeDef BLC_HC595_WriteLogical16(BLC_HC595_HandleTypeDef *dev,
                                            uint16_t logical_value)
 {

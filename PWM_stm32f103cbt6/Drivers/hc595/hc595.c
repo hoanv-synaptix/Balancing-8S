@@ -64,11 +64,17 @@ HAL_StatusTypeDef HC595_Init(HC595_HandleTypeDef *dev)
         return HAL_ERROR;
     }
 
-    if ((dev->noe_port != NULL) && (dev->noe_pin != 0u)) {
-        HAL_GPIO_WritePin(dev->noe_port, dev->noe_pin, GPIO_PIN_RESET);
-    }
-
+    /* Keep outputs disabled until the route owner has completed the full
+     * selector sequence and explicitly enables the output. */
     return HAL_OK;
+}
+
+void HC595_SetOutputEnable(HC595_HandleTypeDef *dev, bool enable)
+{
+    if ((dev != NULL) && (dev->noe_port != NULL) && (dev->noe_pin != 0u)) {
+        HAL_GPIO_WritePin(dev->noe_port, dev->noe_pin,
+                         enable ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    }
 }
 
 HAL_StatusTypeDef HC595_StartWritePhysical16Async(HC595_HandleTypeDef *dev,
