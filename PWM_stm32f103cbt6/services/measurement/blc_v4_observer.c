@@ -7,13 +7,51 @@ static BLC_V4_State_t s_state;
 static BLC_V4_PulseRecord_t s_record;
 static uint32_t s_next_pulse_id;
 
+/* The STM32 printf configuration does not provide a reliable 64-bit
+ * conversion. Format the one 64-bit BLC value explicitly, then pass it
+ * to the logger as a normal string so the remaining fields keep their ABI
+ * alignment and declared types. */
+static void format_i64(int64_t value, char *buffer, size_t buffer_size)
+{
+    char digits[21];
+    uint64_t magnitude;
+    size_t digit_count = 0U;
+    size_t position = 0U;
+
+    if (buffer == NULL || buffer_size == 0U) {
+        return;
+    }
+
+    if (value < 0) {
+        magnitude = (uint64_t)(-(value + 1)) + 1U;
+        if (position + 1U < buffer_size) {
+            buffer[position++] = '-';
+        }
+    } else {
+        magnitude = (uint64_t)value;
+    }
+
+    do {
+        digits[digit_count++] = (char)('0' + (magnitude % 10U));
+        magnitude /= 10U;
+    } while (magnitude != 0U && digit_count < sizeof(digits));
+
+    while (digit_count > 0U && position + 1U < buffer_size) {
+        buffer[position++] = digits[--digit_count];
+    }
+    buffer[position] = '\0';
+}
+
 static void log_record(void)
 {
-    LOGI("BLCV4", "pulse=%lu cell=%u q_mA_us=%lld before=%ld after=%ld "
+    char q_text[24];
+
+    format_i64(s_record.charge.q_mA_us, q_text, sizeof(q_text));
+    LOGI("BLCV4", "pulse=%lu cell=%u q_mA_us=%s before=%ld after=%ld "
          "improvement=%ld response_valid=%u flags=0x%08lx\r\n",
          (unsigned long)s_record.pulse_id,
          (unsigned)s_record.target_cell,
-         (long long)s_record.charge.q_mA_us,
+         q_text,
          (long)s_record.vcell_before_mv,
          (long)s_record.vcell_after_mv,
          (long)s_record.improvement_mv,
