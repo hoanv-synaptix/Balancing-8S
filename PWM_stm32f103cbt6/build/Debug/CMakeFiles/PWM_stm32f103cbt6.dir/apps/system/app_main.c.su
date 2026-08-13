@@ -1,3 +1,0 @@
-D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/app_main.h:13:20:bms_iwdg_refresh	4	static
-D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/app_main.c:142:6:app_main_init	24	static
-D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/app_main.c:227:6:app_main_loop	16	static

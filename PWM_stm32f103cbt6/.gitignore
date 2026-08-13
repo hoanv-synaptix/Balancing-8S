@@ -1,1 +1,7 @@
 .ast-graph/
+
+# Generated build and IDE output
+build/
+
+# Generated host-test binaries
+Test/host/*.exe

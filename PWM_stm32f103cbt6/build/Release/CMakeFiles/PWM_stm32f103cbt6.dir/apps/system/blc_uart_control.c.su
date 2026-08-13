@@ -1,4 +1,0 @@
-D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:39:14:next_token	0	static
-D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:240:13:print_dcdc_status	96	static
-D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:379:13:finish_command	136	static
-D:/Projects/PWM/PWM_stm32f103cbt6/apps/system/blc_uart_control.c:414:6:BLC_UartControl_Process	48	static

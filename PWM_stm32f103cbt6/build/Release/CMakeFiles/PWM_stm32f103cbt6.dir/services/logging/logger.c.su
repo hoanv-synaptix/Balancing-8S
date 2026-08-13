@@ -1,3 +1,0 @@
-D:/Projects/PWM/PWM_stm32f103cbt6/services/logging/logger.c:24:6:logger_init	0	static
-D:/Projects/PWM/PWM_stm32f103cbt6/services/logging/logger.c:30:6:logger_write	16	static
-D:/Projects/PWM/PWM_stm32f103cbt6/services/logging/logger.c:44:6:logger_log	224	static

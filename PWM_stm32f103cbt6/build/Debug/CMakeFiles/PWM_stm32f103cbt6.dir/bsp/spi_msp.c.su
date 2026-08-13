@@ -1,2 +1,0 @@
-D:/Projects/PWM/PWM_stm32f103cbt6/bsp/spi_msp.c:3:6:HAL_SPI_MspInit	64	static
-D:/Projects/PWM/PWM_stm32f103cbt6/bsp/spi_msp.c:46:6:HAL_SPI_MspDeInit	16	static

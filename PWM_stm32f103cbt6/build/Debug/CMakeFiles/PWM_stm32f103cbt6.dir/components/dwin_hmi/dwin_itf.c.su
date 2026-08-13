@@ -1,6 +1,0 @@
-D:/Projects/PWM/PWM_stm32f103cbt6/components/dwin_hmi/dwin_itf.c:11:14:dwin_itf_uart_abort	16	static
-D:/Projects/PWM/PWM_stm32f103cbt6/components/dwin_hmi/dwin_itf.c:18:14:dwin_itf_uart_receive_to_idle_dma	24	static
-D:/Projects/PWM/PWM_stm32f103cbt6/components/dwin_hmi/dwin_itf.c:29:14:dwin_itf_uart_transmit_dma	24	static
-D:/Projects/PWM/PWM_stm32f103cbt6/components/dwin_hmi/dwin_itf.c:45:6:dwin_itf_uart_tx_cplt	16	static
-D:/Projects/PWM/PWM_stm32f103cbt6/components/dwin_hmi/dwin_itf.c:51:6:dwin_itf_uart_rx_idle	16	static
-D:/Projects/PWM/PWM_stm32f103cbt6/components/dwin_hmi/dwin_itf.c:58:6:HAL_UART_TxCpltCallback	16	static

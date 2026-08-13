@@ -1,5 +1,0 @@
-D:/Projects/PWM/PWM_stm32f103cbt6/User/Src/spi.c:6:6:MX_SPI1_Init	32	static
-D:/Projects/PWM/PWM_stm32f103cbt6/User/Src/spi.c:41:6:spi1_init	8	static
-D:/Projects/PWM/PWM_stm32f103cbt6/User/Src/spi.c:45:9:spi1_transfer	32	static
-D:/Projects/PWM/PWM_stm32f103cbt6/User/Src/spi.c:51:6:spi1_shift16	24	static
-D:/Projects/PWM/PWM_stm32f103cbt6/User/Src/spi.c:58:6:spi1_latch	16	static

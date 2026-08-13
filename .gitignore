@@ -1,0 +1,5 @@
+# Local tool state
+.claude/settings.local.json
+
+# Codex/agent local state
+.agents/

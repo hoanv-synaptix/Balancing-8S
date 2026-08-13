@@ -1,3 +1,0 @@
-D:/Projects/PWM/PWM_stm32f103cbt6/User/Src/blc_test.c:7:13:blc_test_elapsed	24	static
-D:/Projects/PWM/PWM_stm32f103cbt6/User/Src/blc_test.c:12:6:BLC_Test_Init	24	static
-D:/Projects/PWM/PWM_stm32f103cbt6/User/Src/blc_test.c:33:6:BLC_Test_Process	16	static
