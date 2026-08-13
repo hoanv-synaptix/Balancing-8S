@@ -83,6 +83,10 @@ ADC_CellScanStatus_t ADC_CellScanProcess(uint16_t *raw_value);
 void ADC_CellScanAbort(void);
 bool ADC_CellScanIsBusy(void);
 
+/* Read PB1/ADC1_IN9 through the injected ADC group without stopping the
+ * regular ADC1/ADC2 DMA stream used by the DCDC control loop. */
+bool ADC_VrcInjectedRead(uint16_t *raw_value);
+
 /* Read VREFINT (internal 1.2V reference) — used for VDD calibration.
  * Returns raw 12-bit ADC value. Must not be called during DMA scan. */
 uint32_t adc_read_vrefint(void);

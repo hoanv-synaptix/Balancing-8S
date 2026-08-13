@@ -106,6 +106,7 @@ static void print_blc_status(void)
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
     const BLC_V4_PulseRecord_t *v4 = BLC_V4_GetRecord();
     const BLC_V41_Observer_t *v41 = BLC_V41_GetStatus();
+    const BLC_IrConfig_t *ir_config = BLC_Ir_GetConfig();
     DCDC_PowerStatus_t dcdc_status = {0};
 
     if (state == NULL) {
@@ -169,6 +170,31 @@ static void print_blc_status(void)
          (unsigned long)(v4 != NULL ? v4->pulse_id : 0u),
          (unsigned)(v4 != NULL && v4->response_valid),
          (unsigned long)(v4 != NULL ? v4->learning_flags : 0u));
+    if (ir_config != NULL) {
+        LOGI("BLCIR", "config gain_x10=%u min_current=%umA\r\n",
+             (unsigned)ir_config->gain_x10,
+             (unsigned)ir_config->min_current_ma);
+    }
+    for (uint8_t cell = 1U; cell <= BLC_IR_CELL_COUNT; ++cell) {
+        const BLC_IrRecord_t *ir_record = BLC_Ir_GetRecord(cell);
+        if (ir_record == NULL) {
+            continue;
+        }
+        LOGI("BLCIR", "cell=%u valid=%u r=%ldmOhm base=%u/%umV load=%u/%umV "
+             "delta=%ldmV i=%ldmA span=%umV samples=%u pulse=%lu flags=0x%08lx\r\n",
+             (unsigned)cell, ir_record->valid ? 1U : 0U,
+             (long)ir_record->resistance_mohm,
+             (unsigned)ir_record->vrc_baseline_raw,
+             (unsigned)ir_record->vrc_baseline_mv,
+             (unsigned)ir_record->vrc_loaded_raw,
+             (unsigned)ir_record->vrc_loaded_mv,
+             (long)ir_record->vrc_delta_mv,
+             (long)ir_record->current_ma,
+             (unsigned)ir_record->vrc_span_mv,
+             (unsigned)ir_record->sample_count,
+             (unsigned long)ir_record->pulse_id,
+             (unsigned long)ir_record->flags);
+    }
     if (v41 != NULL) {
         LOGI("BLC", "v41 valid=%lu rejected=%lu q_ema=%lld "
              "improvement_ema=%ld response_ema=%lld quality=%u flags=0x%08lx\r\n",
@@ -327,6 +353,27 @@ static void process_blc_command(char *line)
         }
     }
 
+    if (strcmp(command, "IR") == 0) {
+        value = next_token(&cursor);
+        if (value != NULL && strcmp(value, "CONFIG") == 0) {
+            char *gain_text = next_token(&cursor);
+            char *current_text = next_token(&cursor);
+            uint32_t gain_x10;
+            uint32_t min_current_ma;
+            if (gain_text != NULL && current_text != NULL &&
+                next_token(&cursor) == NULL &&
+                parse_uint32(gain_text, &gain_x10) &&
+                parse_uint32(current_text, &min_current_ma)) {
+                LOGI("BLCIR", "config gain_x10=%lu min_current=%lumA %s\r\n",
+                     (unsigned long)gain_x10,
+                     (unsigned long)min_current_ma,
+                     BLC_Control_SetIrConfig(gain_x10, min_current_ma) ?
+                     "accepted" : "rejected");
+                return;
+            }
+        }
+    }
+
     if (strcmp(command, "STOP") == 0 && next_token(&cursor) == NULL) {
         LOGI("BLC", "stop %s\r\n",
              BLC_Control_RequestMeasurementStop() ? "accepted" : "rejected");
@@ -341,6 +388,7 @@ static void process_blc_command(char *line)
     if (strcmp(command, "HELP") == 0 && next_token(&cursor) == NULL) {
         LOGI("BLC", "SCAN; SCAN AUTO <1000..60000ms>; SCAN STOP; STATUS; "
              "DELTA_MV <1..65535>; "
+             "IR CONFIG <GAIN_X10> <MIN_CURRENT_MA>; "
              "BALANCE CONFIG <10..60000ms> <1..65535mV> "
              "<10..60000ms>; BALANCE START [time_ms]; "
              "BALANCE RELAX_MS <10..60000ms>; "

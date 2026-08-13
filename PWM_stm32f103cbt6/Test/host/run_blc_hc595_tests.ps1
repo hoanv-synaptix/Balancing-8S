@@ -4,6 +4,7 @@ $root = Resolve-Path (Join-Path $PSScriptRoot '../..')
 $out = Join-Path $PSScriptRoot 'blc_hc595_tests.exe'
 $dcdc_out = Join-Path $PSScriptRoot 'dcdc_foundation_tests.exe'
 $v41_out = Join-Path $PSScriptRoot 'blc_v41_tests.exe'
+$ir_out = Join-Path $PSScriptRoot 'blc_ir_tests.exe'
 $gcc = (Get-Command gcc).Source
 
 & $gcc `
@@ -52,5 +53,17 @@ if ($LASTEXITCODE -ne 0) {
 & $v41_out
 if ($LASTEXITCODE -ne 0) {
     throw "BLC V4.1 host tests failed with exit code $LASTEXITCODE"
+}
+
+& $gcc `
+    '-std=c11' '-Wall' '-Wextra' '-Werror' `
+    "-I${root}/services/measurement" `
+    "${PSScriptRoot}/test_blc_ir.c" `
+    "${root}/services/measurement/blc_ir.c" `
+    '-o' $ir_out
+
+& $ir_out
+if ($LASTEXITCODE -ne 0) {
+    throw "BLC IR host tests failed with exit code $LASTEXITCODE"
 }
 Write-Host "DCDC foundation host tests: PASS"

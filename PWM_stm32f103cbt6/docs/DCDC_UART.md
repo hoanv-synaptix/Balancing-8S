@@ -66,6 +66,7 @@ off, clears the route, and scans the cells again.
 | `BLC SCAN STOP` | Stop automatic scanning and safely clear the active route. |
 | `BLC STATUS` | Print BLC, cell, route, and DCDC balance status. |
 | `BLC DELTA_MV <1..65535>` | Set the cell-voltage delta threshold in mV while idle. |
+| `BLC IR CONFIG <GAIN_X10> <MIN_CURRENT_MA>` | Set VRC gain and minimum valid DCDC current for internal-resistance capture while idle. |
 | `BLC BALANCE RELAX_MS <10..60000>` | Set the post-balance relax time in ms while idle. |
 | `BLC BALANCE CONFIG <10..60000> <1..65535> <10..60000>` | Set balance time, delta threshold, and relax time together. |
 | `BLC BALANCE START <10..5000>` | Start a timed PACK â†’ CELL balance balance session in ms. |
@@ -163,6 +164,31 @@ BLC DELTA_MV 50
 The value is stored in RAM and resets to the firmware default after reboot.
 Balancing stops when the measured cell delta is less than or equal to this
 threshold.
+
+### Internal-resistance capture during balance
+
+Each balance pulse also captures the selected cell's internal resistance in RAM.
+The timing is PB2/`ANSW_IO` high for 5 ms, low for 5 ms, then DCDC starts; VRC
+on PB1/ADC1_IN9 and the actual DCDC current are sampled eight times 50 ms after
+PWM starts. The reported value uses the median samples and subtracts the VRC
+baseline taken before DCDC starts:
+
+```text
+R_mOhm = (VRC_loaded_mV - VRC_baseline_mV) * 10000 /
+         (gain_x10 * I_DCDC_mA)
+```
+
+Default gain is 8.6 (`GAIN_X10=86`) and the default minimum current is 100 mA.
+Change them only while BLC is idle:
+
+```text
+BLC IR CONFIG 86 100
+BLC STATUS
+```
+
+An ADC/current capture error marks that IR record invalid but does not stop the
+balance pulse. `BLC STATUS` prints the current IR configuration and one RAM
+record for every cell.
 
 The post-balance relax time can be changed before starting a balance session:
 

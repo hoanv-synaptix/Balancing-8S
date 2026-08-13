@@ -151,6 +151,26 @@ static bool adc1_single_read_checked(uint8_t channel, uint16_t *value)
     return true;
 }
 
+bool ADC_VrcInjectedRead(uint16_t *raw_value)
+{
+    if (raw_value == NULL) {
+        return false;
+    }
+
+    /* ADC1 regular DMA owns PA6/ADC2 feedback while DCDC is running. The
+     * injected group has its own result register and never changes that
+     * regular sequence. PB1 is configured once at boot as injected rank 1. */
+    if (HAL_ADCEx_InjectedStart(&hadc1) != HAL_OK ||
+        HAL_ADCEx_InjectedPollForConversion(&hadc1, 1U) != HAL_OK) {
+        (void)HAL_ADCEx_InjectedStop(&hadc1);
+        return false;
+    }
+    *raw_value = (uint16_t)HAL_ADCEx_InjectedGetValue(
+        &hadc1, ADC_INJECTED_RANK_1);
+    (void)HAL_ADCEx_InjectedStop(&hadc1);
+    return true;
+}
+
 static uint16_t adc1_single_read(uint8_t channel) {
     uint16_t value = 0u;
     (void)adc1_single_read_checked(channel, &value);
@@ -232,6 +252,19 @@ void adc_init(void) {
     }
     if (HAL_ADCEx_Calibration_Start(&hadc2) != HAL_OK) {
         /* Calibration failure â€” continue but accuracy may be degraded */
+    }
+
+    ADC_InjectionConfTypeDef injected = {0};
+    injected.InjectedChannel = ADC_CHANNEL_9;
+    injected.InjectedRank = ADC_INJECTED_RANK_1;
+    injected.InjectedSamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+    injected.InjectedOffset = 0U;
+    injected.InjectedNbrOfConversion = 1U;
+    injected.InjectedDiscontinuousConvMode = DISABLE;
+    injected.AutoInjectedConv = DISABLE;
+    injected.ExternalTrigInjecConv = ADC_INJECTED_SOFTWARE_START;
+    if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &injected) != HAL_OK) {
+        LOGE("ADC", "VRC injected channel config failed\r\n");
     }
 
     /* 2. VDD Calibration â€” measure actual VDD via internal 1.2V reference.

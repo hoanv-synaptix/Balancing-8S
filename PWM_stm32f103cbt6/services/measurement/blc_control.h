@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 #include "bms_data.h"
+#include "blc_ir.h"
 #include "dcdc_config.h"
 
 #define BLC_CONTROL_CELL_COUNT       DCDC_BLC_CELL_COUNT
@@ -53,6 +54,9 @@ typedef enum
     BLC_CONTROL_MEAS_WAIT_IDLE,
     BLC_CONTROL_BALANCE_ROUTE_START,
     BLC_CONTROL_BALANCE_WAIT_ROUTE,
+    BLC_CONTROL_BALANCE_ANSW_HIGH,
+    BLC_CONTROL_BALANCE_ANSW_POST_DELAY,
+    BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE,
     BLC_CONTROL_BALANCE_RUN,
     BLC_CONTROL_BALANCE_POWER_STOP,
     BLC_CONTROL_BALANCE_WAIT_POWER_OFF,
@@ -99,6 +103,11 @@ typedef struct
     bool waiting_power_safe;
     uint32_t adc_error_count;
     uint32_t route_error_count;
+    uint16_t ir_baseline_raw[BLC_IR_SAMPLE_COUNT];
+    uint16_t ir_loaded_raw[BLC_IR_SAMPLE_COUNT];
+    int32_t ir_current_ma[BLC_IR_SAMPLE_COUNT];
+    uint8_t ir_sample_count;
+    uint32_t ir_flags;
 } BLC_Control_t;
 
 void BLC_Control_Init(void);
@@ -116,6 +125,7 @@ bool BLC_Control_SetBalanceConfig(uint32_t balance_time_ms,
                                   uint32_t relax_time_ms);
 bool BLC_Control_SetBalanceRelaxTimeMs(uint32_t relax_time_ms);
 bool BLC_Control_SetDeltaThresholdMv(uint32_t threshold_mv);
+bool BLC_Control_SetIrConfig(uint32_t gain_x10, uint32_t min_current_ma);
 bool BLC_Control_RequestEnable(bool enable);
 bool BLC_Control_RequestPwm(bool enable);
 const BLC_Control_t *BLC_Control_GetState(void);
