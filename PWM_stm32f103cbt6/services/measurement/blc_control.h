@@ -13,8 +13,11 @@
 #define BLC_INTER_ROUTE_DEADTIME_MS  DCDC_BLC_ROUTE_STEP_INTERVAL_MS
 #define BLC_MEASUREMENT_TIMEOUT_MS   500UL
 #define BLC_BALANCE_TIME_MIN_MS      10UL
-#define BLC_BALANCE_TIME_MAX_MS      5000UL
+#define BLC_BALANCE_TIME_MAX_MS      60000UL
+#define BLC_BALANCE_DEFAULT_TIME_MS  1000UL
 #define BLC_BALANCE_RELAX_TIME_MS    1000UL
+#define BLC_BALANCE_RELAX_TIME_MIN_MS 10UL
+#define BLC_BALANCE_RELAX_TIME_MAX_MS 60000UL
 #define BLC_SCAN_AUTO_MIN_INTERVAL_MS 1000UL
 #define BLC_SCAN_AUTO_MAX_INTERVAL_MS 60000UL
 #define BLC_ADC_MAX_COUNT            DCDC_ADC_RESOLUTION_COUNTS
@@ -32,9 +35,7 @@
 #define BLC_EMPTY_PACK_MAX_RAW       DCDC_BLC_EMPTY_PACK_MAX_RAW
 #endif
 
-/* This is deliberately a raw-ADC setting.  The repository does not yet
- * contain the cell-divider ratio, so converting 50 mV at the cell to ADC
- * counts here would be unsafe. Calibrate this value on the assembled board. */
+/* Legacy compile-time fallback. Runtime control uses delta_threshold_mv. */
 #ifndef BLC_DELTA_THRESHOLD_RAW
 #define BLC_DELTA_THRESHOLD_RAW      DCDC_BLC_DELTA_THRESHOLD_RAW
 #endif
@@ -67,6 +68,8 @@ typedef struct
     uint32_t state_started_ms;
     uint32_t balance_started_ms;
     uint32_t balance_time_ms;
+    uint32_t balance_config_time_ms;
+    uint32_t balance_relax_time_ms;
     uint32_t balance_elapsed_ms;
     uint32_t scan_count;
     uint32_t scan_generation;
@@ -76,6 +79,7 @@ typedef struct
     uint16_t min_raw;
     uint16_t max_raw;
     uint16_t delta_raw;
+    uint16_t delta_threshold_mv;
     uint8_t target_index;
     uint8_t max_index;
     uint8_t measurement_channel;
@@ -107,6 +111,11 @@ bool BLC_Control_RequestScanAuto(uint32_t interval_ms);
 bool BLC_Control_RequestScanAutoStop(void);
 bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms);
 bool BLC_Control_RequestBalanceStop(void);
+bool BLC_Control_SetBalanceConfig(uint32_t balance_time_ms,
+                                  uint32_t delta_threshold_mv,
+                                  uint32_t relax_time_ms);
+bool BLC_Control_SetBalanceRelaxTimeMs(uint32_t relax_time_ms);
+bool BLC_Control_SetDeltaThresholdMv(uint32_t threshold_mv);
 bool BLC_Control_RequestEnable(bool enable);
 bool BLC_Control_RequestPwm(bool enable);
 const BLC_Control_t *BLC_Control_GetState(void);

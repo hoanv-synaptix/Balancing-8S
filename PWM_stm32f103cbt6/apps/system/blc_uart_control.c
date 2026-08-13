@@ -116,7 +116,9 @@ static void print_blc_status(void)
     LOGI("BLC", "status state=%u target=%u channel=%u scan=%u auto=%u "
          "auto_ms=%lums meas_auto=%u meas_ch=%u meas_ms=%lums valid=0x%02x "
          "owner=%u logical=0x%04x en=%u min_cell=%u min=%umV "
-         "max_cell=%u max=%umV delta=%umV time=%lums elapsed=%lums "
+         "max_cell=%u max=%umV delta=%umV time=%lums cfg_time=%lums "
+         "relax=%lums "
+         "delta_threshold=%umV "
          "scans=%lu dcdc=%u fault=%u duty=%u iref=%ld ilim=%ld "
          "protection=%u/%u last_protection=%u lockout=%u recovery_ms=%lu "
          "adc_errors=%lu route_errors=%lu scan_gen=%lu v4_state=%u "
@@ -145,7 +147,10 @@ static void print_blc_status(void)
                         ? state->cell_voltage_mv[state->max_index] : 0u),
          (unsigned)g_bms.cell_voltage_diff_mv,
          (unsigned long)state->balance_time_ms,
+         (unsigned long)state->balance_config_time_ms,
          (unsigned long)state->balance_elapsed_ms,
+         (unsigned long)state->balance_relax_time_ms,
+         (unsigned)state->delta_threshold_mv,
          (unsigned long)state->scan_count,
          (unsigned)dcdc_status.state,
          (unsigned)dcdc_status.fault,
@@ -255,10 +260,37 @@ static void process_blc_command(char *line)
 
     if (strcmp(command, "BALANCE") == 0) {
         value = next_token(&cursor);
-        if (value != NULL && strcmp(value, "START") == 0) {
+        if (value != NULL && strcmp(value, "CONFIG") == 0) {
+            char *time_text = next_token(&cursor);
+            char *delta_text = next_token(&cursor);
+            char *relax_text = next_token(&cursor);
+            uint32_t balance_time;
+            uint32_t delta_mv;
+            uint32_t relax_time;
+            if (time_text != NULL && delta_text != NULL &&
+                relax_text != NULL && next_token(&cursor) == NULL &&
+                parse_uint32(time_text, &balance_time) &&
+                parse_uint32(delta_text, &delta_mv) &&
+                parse_uint32(relax_text, &relax_time)) {
+                LOGI("BLC", "balance config time=%lums delta=%lumV "
+                     "relax=%lums %s\r\n",
+                     (unsigned long)balance_time,
+                     (unsigned long)delta_mv,
+                     (unsigned long)relax_time,
+                     BLC_Control_SetBalanceConfig(balance_time, delta_mv,
+                                                   relax_time) ?
+                     "accepted" : "rejected");
+                return;
+            }
+        } else if (value != NULL && strcmp(value, "START") == 0) {
             value = next_token(&cursor);
-            if (value != NULL && next_token(&cursor) == NULL &&
-                parse_uint32(value, &parsed)) {
+            if (value == NULL) {
+                LOGI("BLC", "balance start configured %s\r\n",
+                     BLC_Control_RequestBalanceStart(0u) ?
+                     "accepted" : "rejected");
+                return;
+            }
+            if (next_token(&cursor) == NULL && parse_uint32(value, &parsed)) {
                 LOGI("BLC", "balance start time=%lums %s\r\n",
                      (unsigned long)parsed,
                      BLC_Control_RequestBalanceStart(parsed) ?
@@ -269,6 +301,28 @@ static void process_blc_command(char *line)
                    next_token(&cursor) == NULL) {
             LOGI("BLC", "balance stop %s\r\n",
                  BLC_Control_RequestBalanceStop() ? "accepted" : "rejected");
+            return;
+        } else if (value != NULL && strcmp(value, "RELAX_MS") == 0) {
+            value = next_token(&cursor);
+            if (value != NULL && next_token(&cursor) == NULL &&
+                parse_uint32(value, &parsed)) {
+                LOGI("BLC", "balance relax=%lums %s\r\n",
+                     (unsigned long)parsed,
+                     BLC_Control_SetBalanceRelaxTimeMs(parsed) ?
+                     "accepted" : "rejected");
+                return;
+            }
+        }
+    }
+
+    if (strcmp(command, "DELTA_MV") == 0) {
+        value = next_token(&cursor);
+        if (value != NULL && next_token(&cursor) == NULL &&
+            parse_uint32(value, &parsed)) {
+            LOGI("BLC", "delta threshold=%lumV %s\r\n",
+                 (unsigned long)parsed,
+                 BLC_Control_SetDeltaThresholdMv(parsed) ?
+                 "accepted" : "rejected");
             return;
         }
     }
@@ -286,7 +340,10 @@ static void process_blc_command(char *line)
 
     if (strcmp(command, "HELP") == 0 && next_token(&cursor) == NULL) {
         LOGI("BLC", "SCAN; SCAN AUTO <1000..60000ms>; SCAN STOP; STATUS; "
-             "BALANCE START <10..5000ms>; "
+             "DELTA_MV <1..65535>; "
+             "BALANCE CONFIG <10..60000ms> <1..65535mV> "
+             "<10..60000ms>; BALANCE START [time_ms]; "
+             "BALANCE RELAX_MS <10..60000ms>; "
              "BALANCE STOP; MEASURE <1..8>; "
              "MEASURE AUTO <1..8> <1000..60000ms>; MEASURE STOP; STOP\r\n");
         return;

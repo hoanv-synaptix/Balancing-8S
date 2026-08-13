@@ -109,7 +109,7 @@
 /* Hardware-tuned commissioning defaults for the 10 kHz CC / 5 kHz CV
  * cascade. Firmware uses mV/mA and permille output with
  * DCDC_PI_GAIN_SCALE=1000. */
-#define DCDC_DEFAULT_CURRENT_KP          500L
+#define DCDC_DEFAULT_CURRENT_KP          250L
 #define DCDC_DEFAULT_CURRENT_KI          200L
 #define DCDC_DEFAULT_VOLTAGE_KP          350L
 #define DCDC_DEFAULT_VOLTAGE_KI          80000L

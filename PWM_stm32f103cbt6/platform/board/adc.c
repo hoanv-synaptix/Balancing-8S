@@ -42,6 +42,11 @@ typedef struct {
 
 static ntc_acq_context_t s_ntc_acq;
 
+/* Handles are defined in Core/Src/main.c and shared by ADC ownership paths. */
+extern ADC_HandleTypeDef hadc1;
+extern ADC_HandleTypeDef hadc2;
+extern DMA_HandleTypeDef hdma_adc1;
+
 /* VDD in microvolts â€” derived from VREFINT calibration at init. */
 static uint32_t g_adc_vdd_uv = ADC_VDD_DEFAULT_UV;
 static uint32_t g_adc_vrefint_raw = 0U;
@@ -63,6 +68,34 @@ static void delay_us(uint32_t us) {
     while ((DWT->CYCCNT - start) < ticks) { /* spin */ }
 }
 
+/* Return ADC1 to the ownership mode used by BLC cell measurements.
+ *
+ * DCDC uses ADC1 as the master of a regular-simultaneous ADC1/ADC2 stream
+ * with TIM3 triggering and DMA enabled.  Stopping that stream does not make
+ * the peripheral contractually single-shot again: the DMA, dual-mode and
+ * external-trigger bits are peripheral state, not just HAL state.  Clear
+ * them at the ownership boundary so a later HAL_ADC_Start() cannot inherit
+ * the DCDC acquisition mode.
+ */
+static void adc1_prepare_single_conversion(void)
+{
+    (void)HAL_ADCEx_MultiModeStop_DMA(&hadc1);
+    (void)HAL_ADC_Stop_DMA(&hadc1);
+    (void)HAL_ADC_Stop(&hadc1);
+    (void)HAL_ADC_Stop(&hadc2);
+
+    ADC1->CR2 &= ~(ADC_CR2_DMA | ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG |
+                   ADC_CR2_CONT | ADC_CR2_SWSTART);
+    ADC2->CR2 &= ~(ADC_CR2_EXTSEL | ADC_CR2_EXTTRIG |
+                   ADC_CR2_CONT | ADC_CR2_SWSTART);
+    ADC1->CR1 &= ~(ADC_CR1_DUALMOD | ADC_CR1_SCAN);
+    ADC1->SQR1 = 0u;
+    ADC1->SQR2 = 0u;
+    ADC1->SQR3 = 0u;
+    ADC1->SR = 0u;
+    ADC2->SR = 0u;
+}
+
 static bool adc1_single_read_checked(uint8_t channel, uint16_t *value)
 {
     ADC_ChannelConfTypeDef config = {0};
@@ -70,6 +103,8 @@ static bool adc1_single_read_checked(uint8_t channel, uint16_t *value)
     if (value == NULL) {
         return false;
     }
+
+    adc1_prepare_single_conversion();
 
     config.Channel = channel;
     config.Rank = ADC_REGULAR_RANK_1;
@@ -84,14 +119,30 @@ static bool adc1_single_read_checked(uint8_t channel, uint16_t *value)
     ADC1->SQR1 = 0u;
     ADC1->SQR3 = channel;
 
+    /* On STM32F1, HAL_ADC_Start() launches a software conversion through
+     * SWSTART only when the regular external-trigger gate is enabled.  Keep
+     * the trigger source selected as software, but explicitly arm EXTTRIG;
+     * otherwise HAL can return HAL_OK while SR.EOC never becomes set. */
+    ADC1->CR2 |= ADC_CR2_EXTTRIG;
+
     if (HAL_ADC_Start(&hadc1) != HAL_OK) {
-        LOGE("ADC", "cell conversion start failed ch=%u\r\n", (unsigned)channel);
+        LOGE("ADC", "cell conversion start failed ch=%u CR1=0x%08lx "
+             "CR2=0x%08lx SQR3=0x%08lx\r\n",
+             (unsigned)channel,
+             (unsigned long)ADC1->CR1,
+             (unsigned long)ADC1->CR2,
+             (unsigned long)ADC1->SQR3);
         return false;
     }
     if (HAL_ADC_PollForConversion(&hadc1, 5u) != HAL_OK) {
         (void)HAL_ADC_Stop(&hadc1);
-        LOGE("ADC", "cell conversion timeout ch=%u SR=0x%08lx\r\n",
-             (unsigned)channel, (unsigned long)ADC1->SR);
+        LOGE("ADC", "cell conversion timeout ch=%u SR=0x%08lx "
+             "CR1=0x%08lx CR2=0x%08lx SQR3=0x%08lx\r\n",
+             (unsigned)channel,
+             (unsigned long)ADC1->SR,
+             (unsigned long)ADC1->CR1,
+             (unsigned long)ADC1->CR2,
+             (unsigned long)ADC1->SQR3);
         return false;
     }
 

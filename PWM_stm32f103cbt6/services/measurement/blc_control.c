@@ -130,6 +130,8 @@ void BLC_Control_Init(void)
     s_control.state_started_ms = HAL_GetTick();
     s_control.balance_started_ms = 0u;
     s_control.balance_time_ms = 0u;
+    s_control.balance_config_time_ms = BLC_BALANCE_DEFAULT_TIME_MS;
+    s_control.balance_relax_time_ms = BLC_BALANCE_RELAX_TIME_MS;
     s_control.balance_elapsed_ms = 0u;
     s_control.scan_count = 0u;
     s_control.scan_generation = 0u;
@@ -155,6 +157,8 @@ void BLC_Control_Init(void)
     s_control.min_raw = 0u;
     s_control.max_raw = 0u;
     s_control.delta_raw = 0u;
+    s_control.delta_threshold_mv = (uint16_t)DCDC_ConvertCellToMv(
+        BLC_DELTA_THRESHOLD_RAW, adc_get_vdd_uv());
     s_control.adc_error_count = 0u;
     s_control.route_error_count = 0u;
 
@@ -249,6 +253,9 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
     DCDC_PowerStatus_t dcdc_status;
 
+    if (balance_time_ms == 0u) {
+        balance_time_ms = s_control.balance_config_time_ms;
+    }
     if (balance_time_ms < BLC_BALANCE_TIME_MIN_MS ||
         balance_time_ms > BLC_BALANCE_TIME_MAX_MS ||
         route == NULL || s_control.state != BLC_CONTROL_MEAS_IDLE ||
@@ -263,7 +270,7 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
     }
 
     if (s_control.max_raw <= BLC_EMPTY_PACK_MAX_RAW ||
-        s_control.delta_raw <= BLC_DELTA_THRESHOLD_RAW) {
+        g_bms.cell_voltage_diff_mv <= s_control.delta_threshold_mv) {
         return false;
     }
 
@@ -273,10 +280,34 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
     s_control.balance_elapsed_ms = 0u;
     s_control.state_started_ms = HAL_GetTick();
     s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
-    LOGI("BLC", "balance start target_cell=%u delta_raw=%u time_ms=%lu\r\n",
+    LOGI("BLC", "balance start target_cell=%u delta_raw=%u delta=%umV "
+         "threshold=%umV time_ms=%lu\r\n",
          (unsigned)(s_control.target_index + 1u),
          (unsigned)s_control.delta_raw,
+         (unsigned)g_bms.cell_voltage_diff_mv,
+         (unsigned)s_control.delta_threshold_mv,
          (unsigned long)balance_time_ms);
+    return true;
+}
+
+bool BLC_Control_SetBalanceConfig(uint32_t balance_time_ms,
+                                  uint32_t delta_threshold_mv,
+                                  uint32_t relax_time_ms)
+{
+    if (balance_time_ms < BLC_BALANCE_TIME_MIN_MS ||
+        balance_time_ms > BLC_BALANCE_TIME_MAX_MS ||
+        delta_threshold_mv == 0u || delta_threshold_mv > UINT16_MAX ||
+        relax_time_ms < BLC_BALANCE_RELAX_TIME_MIN_MS ||
+        relax_time_ms > BLC_BALANCE_RELAX_TIME_MAX_MS ||
+        s_control.state != BLC_CONTROL_MEAS_IDLE ||
+        s_control.balance_active || s_control.scan_auto ||
+        s_control.measurement_auto) {
+        return false;
+    }
+
+    s_control.balance_config_time_ms = balance_time_ms;
+    s_control.delta_threshold_mv = (uint16_t)delta_threshold_mv;
+    s_control.balance_relax_time_ms = relax_time_ms;
     return true;
 }
 
@@ -286,6 +317,33 @@ bool BLC_Control_RequestBalanceStop(void)
         return false;
     }
     s_control.balance_stop_requested = true;
+    return true;
+}
+
+bool BLC_Control_SetBalanceRelaxTimeMs(uint32_t relax_time_ms)
+{
+    if (relax_time_ms < BLC_BALANCE_RELAX_TIME_MIN_MS ||
+        relax_time_ms > BLC_BALANCE_RELAX_TIME_MAX_MS ||
+        s_control.state != BLC_CONTROL_MEAS_IDLE ||
+        s_control.balance_active || s_control.scan_auto ||
+        s_control.measurement_auto) {
+        return false;
+    }
+
+    s_control.balance_relax_time_ms = relax_time_ms;
+    return true;
+}
+
+bool BLC_Control_SetDeltaThresholdMv(uint32_t threshold_mv)
+{
+    if (threshold_mv == 0u || threshold_mv > UINT16_MAX ||
+        s_control.state != BLC_CONTROL_MEAS_IDLE ||
+        s_control.balance_active || s_control.scan_auto ||
+        s_control.measurement_auto) {
+        return false;
+    }
+
+    s_control.delta_threshold_mv = (uint16_t)threshold_mv;
     return true;
 }
 
@@ -778,7 +836,8 @@ void BLC_Control_Process(uint32_t now_ms)
                     if (s_control.balance_active) {
                         if (s_control.balance_stop_requested ||
                             s_control.max_raw <= BLC_EMPTY_PACK_MAX_RAW ||
-                            s_control.delta_raw <= BLC_DELTA_THRESHOLD_RAW) {
+                            g_bms.cell_voltage_diff_mv <=
+                                s_control.delta_threshold_mv) {
                             s_control.balance_active = false;
                             s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
                         } else {
@@ -937,7 +996,7 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         if (!elapsed(now_ms, s_control.state_started_ms,
-                     BLC_BALANCE_RELAX_TIME_MS)) {
+                     s_control.balance_relax_time_ms)) {
             break;
         }
         if (s_control.balance_stop_requested) {

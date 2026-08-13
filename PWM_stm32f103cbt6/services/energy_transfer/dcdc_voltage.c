@@ -315,9 +315,6 @@ void dcdc_voltage_stop(void)
 {
     /* PLECS measurement block: disable Vout acquisition before BLC route
      * ownership is granted to ADC1. */
-    if (!s_running) {
-        return;
-    }
     (void)HAL_ADCEx_MultiModeStop_DMA(&hadc1);
     /* MultiModeStop uses an internal temporary slave handle. Reset the real
      * hadc2 state as well so the next start does not inherit REG_BUSY. */

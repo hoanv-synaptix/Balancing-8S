@@ -65,6 +65,9 @@ off, clears the route, and scans the cells again.
 | `BLC SCAN AUTO <1000..60000>` | Repeat a complete cell scan at the selected interval in ms. |
 | `BLC SCAN STOP` | Stop automatic scanning and safely clear the active route. |
 | `BLC STATUS` | Print BLC, cell, route, and DCDC balance status. |
+| `BLC DELTA_MV <1..65535>` | Set the cell-voltage delta threshold in mV while idle. |
+| `BLC BALANCE RELAX_MS <10..60000>` | Set the post-balance relax time in ms while idle. |
+| `BLC BALANCE CONFIG <10..60000> <1..65535> <10..60000>` | Set balance time, delta threshold, and relax time together. |
 | `BLC BALANCE START <10..5000>` | Start a timed PACK â†’ CELL balance balance session in ms. |
 | `BLC BALANCE STOP` | Stop the current balance balance session safely. |
 | `BLC MEASURE <1..8>` | Measure and hold one selected cell route. |
@@ -150,6 +153,35 @@ BLC BALANCE START 1000
 BLC STATUS
 BLC BALANCE STOP
 ```
+
+The balance threshold can be changed before scanning/balancing:
+
+```text
+BLC DELTA_MV 50
+```
+
+The value is stored in RAM and resets to the firmware default after reboot.
+Balancing stops when the measured cell delta is less than or equal to this
+threshold.
+
+The post-balance relax time can be changed before starting a balance session:
+
+```text
+BLC BALANCE RELAX_MS 2000
+```
+
+The value is stored in RAM and resets to `BLC_BALANCE_RELAX_TIME_MS` after reboot.
+
+For quick setup of all balance parameters, use:
+
+```text
+BLC BALANCE CONFIG 5000 50 2000
+BLC BALANCE START
+```
+
+The arguments are `balance_time_ms`, `delta_threshold_mv`, and
+`relax_time_ms`. The configured balance time is used when `START` has no
+argument.
 
 The balance command does not accept a current parameter. Current is produced
 by DCDC CC/CV: the voltage PI creates `Iref`, the active `IMAX_MA` limits it,
@@ -548,7 +580,7 @@ integer scale of `DCDC_PI_GAIN_SCALE=1000`:
 ```text
 DCDC_DEFAULT_VOLTAGE_KP = 350
 DCDC_DEFAULT_VOLTAGE_KI = 80000
-DCDC_DEFAULT_CURRENT_KP = 500
+DCDC_DEFAULT_CURRENT_KP = 250
 DCDC_DEFAULT_CURRENT_KI = 200
 ```
 
