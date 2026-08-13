@@ -6,6 +6,7 @@
 
 #include "bms_data.h"
 #include "blc_ir.h"
+#include "blc_ntc.h"
 #include "dcdc_config.h"
 
 #define BLC_CONTROL_CELL_COUNT       DCDC_BLC_CELL_COUNT
@@ -14,11 +15,12 @@
 #define BLC_INTER_ROUTE_DEADTIME_MS  DCDC_BLC_ROUTE_STEP_INTERVAL_MS
 #define BLC_MEASUREMENT_TIMEOUT_MS   500UL
 #define BLC_BALANCE_TIME_MIN_MS      10UL
-#define BLC_BALANCE_TIME_MAX_MS      60000UL
+#define BLC_BALANCE_TIME_MAX_MS      6000000UL
 #define BLC_BALANCE_DEFAULT_TIME_MS  1000UL
 #define BLC_BALANCE_RELAX_TIME_MS    1000UL
 #define BLC_BALANCE_RELAX_TIME_MIN_MS 10UL
 #define BLC_BALANCE_RELAX_TIME_MAX_MS 60000UL
+#define BLC_BALANCE_EN_TO_PWM_DELAY_MS 100UL
 #define BLC_SCAN_AUTO_MIN_INTERVAL_MS 1000UL
 #define BLC_SCAN_AUTO_MAX_INTERVAL_MS 60000UL
 #define BLC_ADC_MAX_COUNT            DCDC_ADC_RESOLUTION_COUNTS
@@ -54,6 +56,7 @@ typedef enum
     BLC_CONTROL_MEAS_WAIT_IDLE,
     BLC_CONTROL_BALANCE_ROUTE_START,
     BLC_CONTROL_BALANCE_WAIT_ROUTE,
+    BLC_CONTROL_BALANCE_PRE_PWM_DELAY,
     BLC_CONTROL_BALANCE_ANSW_HIGH,
     BLC_CONTROL_BALANCE_ANSW_POST_DELAY,
     BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE,
@@ -126,6 +129,8 @@ bool BLC_Control_SetBalanceConfig(uint32_t balance_time_ms,
 bool BLC_Control_SetBalanceRelaxTimeMs(uint32_t relax_time_ms);
 bool BLC_Control_SetDeltaThresholdMv(uint32_t threshold_mv);
 bool BLC_Control_SetIrConfig(uint32_t gain_x10, uint32_t min_current_ma);
+bool BLC_Control_SetNtcConfig(uint32_t r25_ohm, uint32_t beta);
+bool BLC_Control_RequestNtcScan(void);
 bool BLC_Control_RequestEnable(bool enable);
 bool BLC_Control_RequestPwm(bool enable);
 const BLC_Control_t *BLC_Control_GetState(void);

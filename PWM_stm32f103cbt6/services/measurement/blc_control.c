@@ -225,6 +225,7 @@ void BLC_Control_Init(void)
     BLC_V4_Init();
     BLC_V41_Init();
     BLC_Ir_Init();
+    BLC_Ntc_Init();
     s_control.balance_active = false;
     s_control.balance_stop_requested = false;
     s_control.cell_valid_mask = 0u;
@@ -432,6 +433,20 @@ bool BLC_Control_SetIrConfig(uint32_t gain_x10, uint32_t min_current_ma)
     }
 
     return BLC_Ir_SetConfig(gain_x10, min_current_ma);
+}
+
+bool BLC_Control_SetNtcConfig(uint32_t r25_ohm, uint32_t beta)
+{
+    if (s_control.state != BLC_CONTROL_MEAS_IDLE || s_control.balance_active ||
+        s_control.scan_auto || s_control.measurement_auto) return false;
+    return BLC_Ntc_SetConfig(r25_ohm, beta);
+}
+
+bool BLC_Control_RequestNtcScan(void)
+{
+    if (s_control.state != BLC_CONTROL_MEAS_IDLE || s_control.balance_active ||
+        s_control.scan_auto || s_control.measurement_auto) return false;
+    return BLC_Ntc_RequestFullScan();
 }
 
 static bool request_measurement_cell(uint8_t channel, bool allow_auto)
@@ -986,6 +1001,31 @@ void BLC_Control_Process(uint32_t now_ms)
             (BLC_GetLogicalOutput(route) & BLC_BIT_EN) == 0u) {
             break;
         }
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_PRE_PWM_DELAY;
+        LOGI("BLC", "balance EN ready; pre_pwm_delay=%lums\r\n",
+             (unsigned long)BLC_BALANCE_EN_TO_PWM_DELAY_MS);
+        break;
+
+    case BLC_CONTROL_BALANCE_PRE_PWM_DELAY:
+        if (service_faulted()) {
+            s_control.route_error_count++;
+            enter_fault();
+            break;
+        }
+        if (s_control.balance_stop_requested) {
+            BLC_V4_Abort(BLC_V4_FLAG_ROUTE_FAULT);
+            s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
+            break;
+        }
+        if (!BLC_IsReadyForPwm(route) ||
+            (BLC_GetLogicalOutput(route) & BLC_BIT_EN) == 0u) {
+            break;
+        }
+        if (!elapsed(now_ms, s_control.state_started_ms,
+                     BLC_BALANCE_EN_TO_PWM_DELAY_MS)) {
+            break;
+        }
         s_control.ir_flags = BLC_IR_FLAG_NONE;
         s_control.ir_sample_count = 0U;
         for (uint8_t i = 0U; i < BLC_IR_SAMPLE_COUNT; ++i) {
@@ -1204,6 +1244,8 @@ void BLC_Control_Process(uint32_t now_ms)
         enter_fault();
         break;
     }
+    BLC_Ntc_Process(now_ms, s_control.state != BLC_CONTROL_BALANCE_ANSW_POST_DELAY &&
+                    s_control.state != BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE);
 }
 
 const BLC_Control_t *BLC_Control_GetState(void)

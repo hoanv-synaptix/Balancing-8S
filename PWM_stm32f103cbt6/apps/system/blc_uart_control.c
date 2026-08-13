@@ -107,6 +107,7 @@ static void print_blc_status(void)
     const BLC_V4_PulseRecord_t *v4 = BLC_V4_GetRecord();
     const BLC_V41_Observer_t *v41 = BLC_V41_GetStatus();
     const BLC_IrConfig_t *ir_config = BLC_Ir_GetConfig();
+    const BLC_NtcConfig_t *ntc_config = BLC_Ntc_GetConfig();
     DCDC_PowerStatus_t dcdc_status = {0};
 
     if (state == NULL) {
@@ -194,6 +195,20 @@ static void print_blc_status(void)
              (unsigned)ir_record->sample_count,
              (unsigned long)ir_record->pulse_id,
              (unsigned long)ir_record->flags);
+    }
+    if (ntc_config != NULL) {
+        LOGI("BLCNTC", "config r25=%luOhm beta=%lu pullup=%luOhm provisional=%u\r\n",
+             (unsigned long)ntc_config->r25_ohm, (unsigned long)ntc_config->beta,
+             (unsigned long)BLC_NTC_PULLUP_OHM, ntc_config->provisional ? 1U : 0U);
+    }
+    for (uint8_t cell = 1U; cell <= BLC_NTC_CELL_COUNT; ++cell) {
+        const BLC_NtcRecord_t *ntc_record = BLC_Ntc_GetRecord(cell);
+        if (ntc_record == NULL) continue;
+        LOGI("BLCNTC", "cell=%u valid=%u raw=%u r=%luOhm temp=%ldx0.1C span=%u flags=0x%08lx\r\n",
+             (unsigned)cell, ntc_record->valid ? 1U : 0U,
+             (unsigned)ntc_record->raw, (unsigned long)ntc_record->resistance_ohm,
+             (long)ntc_record->temperature_x10, (unsigned)ntc_record->sample_span_raw,
+             (unsigned long)ntc_record->flags);
     }
     if (v41 != NULL) {
         LOGI("BLC", "v41 valid=%lu rejected=%lu q_ema=%lld "
@@ -374,6 +389,30 @@ static void process_blc_command(char *line)
         }
     }
 
+    if (strcmp(command, "NTC") == 0) {
+        value = next_token(&cursor);
+        if (value != NULL && strcmp(value, "SCAN") == 0 &&
+            next_token(&cursor) == NULL) {
+            LOGI("BLCNTC", "scan %s\r\n",
+                 BLC_Control_RequestNtcScan() ? "accepted" : "rejected");
+            return;
+        }
+        if (value != NULL && strcmp(value, "CONFIG") == 0) {
+            char *r25_text = next_token(&cursor);
+            char *beta_text = next_token(&cursor);
+            uint32_t r25_ohm;
+            uint32_t beta;
+            if (r25_text != NULL && beta_text != NULL &&
+                next_token(&cursor) == NULL && parse_uint32(r25_text, &r25_ohm) &&
+                parse_uint32(beta_text, &beta)) {
+                LOGI("BLCNTC", "config r25=%luOhm beta=%lu %s\r\n",
+                     (unsigned long)r25_ohm, (unsigned long)beta,
+                     BLC_Control_SetNtcConfig(r25_ohm, beta) ? "accepted" : "rejected");
+                return;
+            }
+        }
+    }
+
     if (strcmp(command, "STOP") == 0 && next_token(&cursor) == NULL) {
         LOGI("BLC", "stop %s\r\n",
              BLC_Control_RequestMeasurementStop() ? "accepted" : "rejected");
@@ -389,6 +428,7 @@ static void process_blc_command(char *line)
         LOGI("BLC", "SCAN; SCAN AUTO <1000..60000ms>; SCAN STOP; STATUS; "
              "DELTA_MV <1..65535>; "
              "IR CONFIG <GAIN_X10> <MIN_CURRENT_MA>; "
+             "NTC CONFIG <R25_OHM> <BETA>; NTC SCAN; "
              "BALANCE CONFIG <10..60000ms> <1..65535mV> "
              "<10..60000ms>; BALANCE START [time_ms]; "
              "BALANCE RELAX_MS <10..60000ms>; "

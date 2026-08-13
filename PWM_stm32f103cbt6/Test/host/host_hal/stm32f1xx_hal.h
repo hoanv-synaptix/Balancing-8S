@@ -35,6 +35,16 @@ typedef uint16_t GPIO_PinState;
 
 #define GPIO_PIN_RESET ((GPIO_PinState)0u)
 #define GPIO_PIN_SET   ((GPIO_PinState)1u)
+#define GPIO_PIN_9     0x0200u
+#define GPIO_PIN_13    0x2000u
+#define GPIO_PIN_14    0x4000u
+#define GPIO_PIN_15    0x8000u
+
+extern GPIO_TypeDef *GPIOA;
+extern GPIO_TypeDef *GPIOB;
+extern GPIO_TypeDef *GPIOC;
+void HAL_GPIO_WritePin(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState state);
+uint32_t HAL_GetTick(void);
 
 #define TIM2 ((void *)2)
 #define TIM_FLAG_UPDATE 0x0001u

@@ -67,6 +67,8 @@ off, clears the route, and scans the cells again.
 | `BLC STATUS` | Print BLC, cell, route, and DCDC balance status. |
 | `BLC DELTA_MV <1..65535>` | Set the cell-voltage delta threshold in mV while idle. |
 | `BLC IR CONFIG <GAIN_X10> <MIN_CURRENT_MA>` | Set VRC gain and minimum valid DCDC current for internal-resistance capture while idle. |
+| `BLC NTC CONFIG <R25_OHM> <BETA>` | Set the cell NTC profile while BLC is idle. |
+| `BLC NTC SCAN` | Immediately sample all eight cell NTC channels for commissioning. |
 | `BLC BALANCE RELAX_MS <10..60000>` | Set the post-balance relax time in ms while idle. |
 | `BLC BALANCE CONFIG <10..60000> <1..65535> <10..60000>` | Set balance time, delta threshold, and relax time together. |
 | `BLC BALANCE START <10..5000>` | Start a timed PACK â†’ CELL balance balance session in ms. |
@@ -189,6 +191,21 @@ BLC STATUS
 An ADC/current capture error marks that IR record invalid but does not stop the
 balance pulse. `BLC STATUS` prints the current IR configuration and one RAM
 record for every cell.
+
+### Cell NTC temperature telemetry
+
+The SN74LV4051 reads one cell NTC per second through PA4/ADC1_IN4; a complete
+eight-cell refresh therefore takes at most eight seconds. It uses injected ADC
+reads and leaves the DCDC regular ADC/DMA control loop running. The fixed board
+pull-up is 150 kOhm. Until the exact sensor is known, the default profile is
+10 kOhm/B4050 and each record is marked provisional. Temperature errors are
+telemetry only and do not stop balancing in this firmware version.
+
+```text
+BLC NTC CONFIG 10000 4050
+BLC NTC SCAN
+BLC STATUS
+```
 
 The post-balance relax time can be changed before starting a balance session:
 

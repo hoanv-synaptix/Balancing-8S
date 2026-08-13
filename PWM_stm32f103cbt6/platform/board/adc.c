@@ -51,6 +51,7 @@ extern DMA_HandleTypeDef hdma_adc1;
 static uint32_t g_adc_vdd_uv = ADC_VDD_DEFAULT_UV;
 static uint32_t g_adc_vrefint_raw = 0U;
 static bool g_adc_vdda_valid = false;
+static volatile bool s_injected_adc_busy;
 
 /* MUX settling delay after switch before ADC conversion (microseconds).
  * Spec: V_CELL rate = 10ms. Settling = 150Î¼s gives plenty of margin. */
@@ -151,24 +152,46 @@ static bool adc1_single_read_checked(uint8_t channel, uint16_t *value)
     return true;
 }
 
-bool ADC_VrcInjectedRead(uint16_t *raw_value)
+bool ADC_InjectedReadChannel(uint32_t channel, uint16_t *raw_value)
 {
-    if (raw_value == NULL) {
+    ADC_InjectionConfTypeDef injected = {0};
+    if (raw_value == NULL || s_injected_adc_busy) {
         return false;
     }
+    s_injected_adc_busy = true;
 
     /* ADC1 regular DMA owns PA6/ADC2 feedback while DCDC is running. The
      * injected group has its own result register and never changes that
-     * regular sequence. PB1 is configured once at boot as injected rank 1. */
+     * regular sequence. Channel changes are serialized by this synchronous
+     * transaction; callers never touch injected ADC registers directly. */
+    injected.InjectedChannel = channel;
+    injected.InjectedRank = ADC_INJECTED_RANK_1;
+    injected.InjectedSamplingTime = ADC_SAMPLETIME_239CYCLES_5;
+    injected.InjectedOffset = 0U;
+    injected.InjectedNbrOfConversion = 1U;
+    injected.InjectedDiscontinuousConvMode = DISABLE;
+    injected.AutoInjectedConv = DISABLE;
+    injected.ExternalTrigInjecConv = ADC_INJECTED_SOFTWARE_START;
+    if (HAL_ADCEx_InjectedConfigChannel(&hadc1, &injected) != HAL_OK) {
+        s_injected_adc_busy = false;
+        return false;
+    }
     if (HAL_ADCEx_InjectedStart(&hadc1) != HAL_OK ||
         HAL_ADCEx_InjectedPollForConversion(&hadc1, 1U) != HAL_OK) {
         (void)HAL_ADCEx_InjectedStop(&hadc1);
+        s_injected_adc_busy = false;
         return false;
     }
     *raw_value = (uint16_t)HAL_ADCEx_InjectedGetValue(
         &hadc1, ADC_INJECTED_RANK_1);
     (void)HAL_ADCEx_InjectedStop(&hadc1);
+    s_injected_adc_busy = false;
     return true;
+}
+
+bool ADC_VrcInjectedRead(uint16_t *raw_value)
+{
+    return ADC_InjectedReadChannel(ADC_CHANNEL_9, raw_value);
 }
 
 static uint16_t adc1_single_read(uint8_t channel) {
