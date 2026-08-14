@@ -1,6 +1,7 @@
 #include "blc_uart_control.h"
 
 #include "blc_control.h"
+#include "board_ntc.h"
 #include "blc_v4_observer.h"
 #include "blc_v41_observer.h"
 #include "blc_service.h"
@@ -223,6 +224,30 @@ static void print_blc_status(void)
     }
 }
 
+static void print_board_ntc_status(void)
+{
+    board_ntc_status_t status;
+
+    if (!board_ntc_get_status(&status)) {
+        LOGW("BOARD_NTC", "status unavailable\r\n");
+        return;
+    }
+    LOGI("BOARD_NTC", "valid=%u raw=%u resistance=%luOhm temp=%ld.%ldC "
+         "max=%ld.%ldC tripped=%u flags=0x%08lx timestamp=%lums\r\n",
+         status.valid ? 1U : 0U,
+         (unsigned)status.raw,
+         (unsigned long)status.resistance_ohm,
+         (long)(status.temperature_x10 / 10),
+         (long)(status.temperature_x10 < 0 ?
+                -(status.temperature_x10 % 10) :
+                status.temperature_x10 % 10),
+         (long)(status.max_temperature_x10 / 10),
+         (long)(status.max_temperature_x10 % 10),
+         status.protection_tripped ? 1U : 0U,
+         (unsigned long)status.flags,
+         (unsigned long)status.timestamp_ms);
+}
+
 static void process_blc_command(char *line)
 {
     char *cursor = line;
@@ -413,6 +438,30 @@ static void process_blc_command(char *line)
         }
     }
 
+    if (strcmp(command, "BOARD") == 0) {
+        value = next_token(&cursor);
+        if (value != NULL && strcmp(value, "NTC") == 0) {
+            value = next_token(&cursor);
+            if (value != NULL && strcmp(value, "MAX") == 0) {
+                value = next_token(&cursor);
+                if (value != NULL && next_token(&cursor) == NULL &&
+                    parse_uint32(value, &parsed)) {
+                    LOGI("BOARD_NTC", "max=%lu.%luC %s\r\n",
+                         (unsigned long)(parsed / 10U),
+                         (unsigned long)(parsed % 10U),
+                         board_ntc_set_max_temperature_x10(parsed) ?
+                         "accepted" : "rejected");
+                    return;
+                }
+            }
+            if (value != NULL && strcmp(value, "STATUS") == 0 &&
+                next_token(&cursor) == NULL) {
+                print_board_ntc_status();
+                return;
+            }
+        }
+    }
+
     if (strcmp(command, "STOP") == 0 && next_token(&cursor) == NULL) {
         LOGI("BLC", "stop %s\r\n",
              BLC_Control_RequestMeasurementStop() ? "accepted" : "rejected");
@@ -429,6 +478,7 @@ static void process_blc_command(char *line)
              "DELTA_MV <1..65535>; "
              "IR CONFIG <GAIN_X10> <MIN_CURRENT_MA>; "
              "NTC CONFIG <R25_OHM> <BETA>; NTC SCAN; "
+             "BOARD NTC MAX <TEMP_X10>; BOARD NTC STATUS; "
              "BALANCE CONFIG <10..60000ms> <1..65535mV> "
              "<10..60000ms>; BALANCE START [time_ms]; "
              "BALANCE RELAX_MS <10..60000ms>; "

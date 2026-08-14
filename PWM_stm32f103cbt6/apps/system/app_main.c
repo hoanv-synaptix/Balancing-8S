@@ -10,6 +10,7 @@
 #include "blc_uart_control.h"
 #include "dcdc_power.h"
 #include "dcdc_config.h"
+#include "board_ntc.h"
 
 #ifndef BLC_SYSTEM_TEST_ENABLED
 #define BLC_SYSTEM_TEST_ENABLED 0
@@ -203,6 +204,7 @@ void app_main_init(void)
         Error_Handler();
     }
     LOGI("APP", "dcdc power manager initialized\r\n");
+    board_ntc_init();
     if (BLC_Service_Init() != BLC_OK) {
         LOGE("BLC", "HC595/route init failed\r\n");
         Error_Handler();
@@ -239,6 +241,7 @@ void app_main_loop(void)
 #if BLC_CONTROL_ENABLED
     BLC_Control_Process(now_ms);
 #endif
+    board_ntc_process(now_ms);
     DCDC_PowerProcess(now_ms);
 #if BLC_SYSTEM_TEST_ENABLED
     blc_system_test_process(now_ms);
