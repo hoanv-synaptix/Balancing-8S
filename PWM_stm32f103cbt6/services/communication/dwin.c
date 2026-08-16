@@ -15,7 +15,7 @@
 #include <string.h>
 
 #define DWIN_BOOT_READ_INTERVAL_MS 100UL
-#define DWIN_TX_MIN_INTERVAL_MS    1000UL
+#define DWIN_DISPLAY_REFRESH_MS    1000UL
 #define DWIN_FRAME_MAX        64U
 #define DWIN_FRAME_TIMEOUT_MS 30UL
 
@@ -32,12 +32,7 @@ static uint8_t s_boot_reads_done;
 static uint16_t s_setting_candidate[3];
 static uint8_t s_setting_same[3];
 static uint32_t s_next_poll_ms;
-static uint32_t s_next_tx_ms;
-static bool s_tx_initialized;
-static uint16_t s_last_voltage[8];
-static uint16_t s_last_temperature[8];
-static uint16_t s_last_ir[8];
-static uint16_t s_last_overview[4];
+static uint32_t s_next_refresh_ms;
 static uint8_t s_frame[DWIN_FRAME_MAX];
 static uint8_t s_frame_len;
 static uint32_t s_frame_started_ms;
@@ -282,33 +277,6 @@ static void update_cache(void)
     }
 }
 
-static void transmit_changed_data(uint32_t now_ms)
-{
-    if (s_tx_initialized && (int32_t)(now_ms - s_next_tx_ms) < 0) return;
-
-    if (!s_tx_initialized || memcmp(s_overview, s_last_overview,
-                                    sizeof(s_overview)) != 0) {
-        DWIN_WriteWords(0x1000U, s_overview, 4U);
-        memcpy(s_last_overview, s_overview, sizeof(s_overview));
-    }
-    if (!s_tx_initialized || memcmp(s_voltage, s_last_voltage,
-                                    sizeof(s_voltage)) != 0) {
-        DWIN_WriteWords(0x1004U, s_voltage, 8U);
-        memcpy(s_last_voltage, s_voltage, sizeof(s_voltage));
-    }
-    if (!s_tx_initialized || memcmp(s_temperature, s_last_temperature,
-                                    sizeof(s_temperature)) != 0) {
-        DWIN_WriteWords(0x1012U, s_temperature, 8U);
-        memcpy(s_last_temperature, s_temperature, sizeof(s_temperature));
-    }
-    if (!s_tx_initialized || memcmp(s_ir, s_last_ir, sizeof(s_ir)) != 0) {
-        DWIN_WriteWords(0x1021U, s_ir, 8U);
-        memcpy(s_last_ir, s_ir, sizeof(s_ir));
-    }
-    s_tx_initialized = true;
-    s_next_tx_ms = now_ms + DWIN_TX_MIN_INTERVAL_MS;
-}
-
 void DWIN_Init(void)
 {
     memset(s_voltage, 0, sizeof(s_voltage));
@@ -326,12 +294,7 @@ void DWIN_Init(void)
     s_boot_reads_done = 0U;
     memset(s_setting_candidate, 0, sizeof(s_setting_candidate));
     memset(s_setting_same, 0, sizeof(s_setting_same));
-    memset(s_last_voltage, 0, sizeof(s_last_voltage));
-    memset(s_last_temperature, 0, sizeof(s_last_temperature));
-    memset(s_last_ir, 0, sizeof(s_last_ir));
-    memset(s_last_overview, 0, sizeof(s_last_overview));
-    s_tx_initialized = false;
-    s_next_tx_ms = HAL_GetTick();
+    s_next_refresh_ms = HAL_GetTick();
     s_next_poll_ms = HAL_GetTick() + DWIN_BOOT_READ_INTERVAL_MS;
 }
 
@@ -345,7 +308,13 @@ void DWIN_Process(uint32_t now_ms)
     }
     if (s_pending_vp != 0U && (uint32_t)(now_ms - s_pending_ms) > 100U) s_pending_vp = 0U;
     update_cache();
-    transmit_changed_data(now_ms);
+    if ((int32_t)(now_ms - s_next_refresh_ms) >= 0) {
+        DWIN_WriteWords(0x1000U, s_overview, 4U);
+        DWIN_WriteWords(0x1004U, s_voltage, 8U);
+        DWIN_WriteWords(0x1012U, s_temperature, 8U);
+        DWIN_WriteWords(0x1021U, s_ir, 8U);
+        s_next_refresh_ms = now_ms + DWIN_DISPLAY_REFRESH_MS;
+    }
     if (s_boot_reads_done < 3U && s_pending_vp == 0U &&
         (int32_t)(now_ms - s_next_poll_ms) >= 0) {
         DWIN_RequestRead(setting_vp());
