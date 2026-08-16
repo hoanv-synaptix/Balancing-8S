@@ -35,6 +35,7 @@ void usart3_flush(void);
 
 /* Call from the real USART3 IRQ handler to feed the RX ring. */
 void usart3_irq_handler(void);
+void usart2_irq_handler(void);
 
 void esp32_wake_init(void);
 void esp32_wake_set(bool enable);

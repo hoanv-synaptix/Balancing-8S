@@ -11,6 +11,8 @@
 #include "dcdc_power.h"
 #include "dcdc_config.h"
 #include "board_ntc.h"
+#include "dwin.h"
+#include "usart.h"
 
 #ifndef BLC_SYSTEM_TEST_ENABLED
 #define BLC_SYSTEM_TEST_ENABLED 0
@@ -153,6 +155,13 @@ void app_main_init(void)
         Error_Handler();
     }
     LOGI("APP", "logger ready\r\n");
+    /* HMI_PWR is active-high.  Power the DWIN/RS485 side before its first
+     * frame and allow the display supply to settle. */
+    HAL_GPIO_WritePin(HMI_PWR_GPIO_Port, HMI_PWR_Pin, GPIO_PIN_SET);
+    HAL_Delay(100U);
+    LOGI("DWIN", "HMI power enabled\r\n");
+    usart2_init();
+    DWIN_Init();
 
     /* Initialize/calibrate ADCs and capture VREFINT before DCDC owns the
      * ADC1 trigger path.  Without this call adc_get_vdd_uv() remains at the
@@ -243,6 +252,7 @@ void app_main_loop(void)
 #endif
     board_ntc_process(now_ms);
     DCDC_PowerProcess(now_ms);
+    DWIN_Process(now_ms);
 #if BLC_SYSTEM_TEST_ENABLED
     blc_system_test_process(now_ms);
 #endif

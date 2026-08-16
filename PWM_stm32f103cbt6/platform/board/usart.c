@@ -28,7 +28,11 @@ void usart1_init(void) {
     HAL_GPIO_Init(BLE_nWK_GPIO_Port, &gpio);
     HAL_GPIO_WritePin(BLE_nWK_GPIO_Port, BLE_nWK_Pin, GPIO_PIN_SET);
 }
-void usart2_init(void) { /* handled in main.c */ }
+void usart2_init(void) {
+    /* DWIN uses the USART2 RXNE path.  The ring is drained by the main loop;
+     * the IRQ only copies bytes and clears the peripheral condition. */
+    __HAL_UART_ENABLE_IT(&huart2, UART_IT_RXNE);
+}
 void usart3_init(void) {
     /* USART3 is initialized by CubeMX in main.c. Enable RXNE interrupt here
      * so the application-owned IRQ handler can feed the ring buffer. */
@@ -132,10 +136,13 @@ void __attribute__((weak)) USART1_IRQHandler(void) {
     }
 }
 
-void __attribute__((weak)) USART2_IRQHandler(void) {
+void usart2_irq_handler(void) {
     if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_RXNE)) {
         uint8_t data = (uint8_t)(huart2.Instance->DR & 0xFF);
         uart_rx_push(&uart2_ring, data);
+    }
+    if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_ORE)) {
+        __HAL_UART_CLEAR_OREFLAG(&huart2);
     }
 }
 
