@@ -45,11 +45,18 @@ static uint16_t clamp_word(int32_t value)
     return value > 65535 ? 65535U : (uint16_t)value;
 }
 
-static uint16_t signed_word(int32_t value)
+static void log_display_block(uint16_t vp, const uint16_t *data, uint8_t count)
 {
-    if (value < -32768) value = -32768;
-    if (value > 32767) value = 32767;
-    return (uint16_t)(int16_t)value;
+    if (count == 4U) {
+        LOGI("DWIN", "TX display vp=0x%04x data=%04x %04x %04x %04x\r\n",
+             (unsigned)vp, (unsigned)data[0], (unsigned)data[1],
+             (unsigned)data[2], (unsigned)data[3]);
+    } else if (count == 8U) {
+        LOGI("DWIN", "TX display vp=0x%04x data=%04x %04x %04x %04x %04x %04x %04x %04x\r\n",
+             (unsigned)vp, (unsigned)data[0], (unsigned)data[1],
+             (unsigned)data[2], (unsigned)data[3], (unsigned)data[4],
+             (unsigned)data[5], (unsigned)data[6], (unsigned)data[7]);
+    }
 }
 
 static void send_frame(const uint8_t *data, uint8_t length)
@@ -254,8 +261,8 @@ static void update_cache(void)
         }
         const BLC_NtcRecord_t *ntc = BLC_Ntc_GetRecord((uint8_t)(i + 1U));
         if (ntc != NULL && ntc->valid) {
-            /* DWIN temperature VP is signed x10 degrees Celsius. */
-            s_temperature[i] = signed_word(ntc->temperature_x10);
+            /* DWIN numeric fields are unsigned: do not expose negative sentinel values. */
+            s_temperature[i] = clamp_word(ntc->temperature_x10);
             if (!temperature_valid || ntc->temperature_x10 > max_temperature_x10) {
                 max_temperature_x10 = ntc->temperature_x10;
             }
@@ -268,7 +275,7 @@ static void update_cache(void)
         s_overview[0] = clamp_word((int32_t)g_bms.cell_voltage_diff_mv / 10);
         s_overview[2] = clamp_word((int32_t)g_bms.cell_voltage_max_mv / 10);
     }
-    if (temperature_valid) s_overview[3] = signed_word(max_temperature_x10);
+    if (temperature_valid) s_overview[3] = clamp_word(max_temperature_x10);
     if (blc->balance_active && DCDC_PowerGetStatus(&dcdc) &&
         dcdc.state != DCDC_STATE_IDLE && dcdc_current_get_sample(&current) && current.valid) {
         s_overview[1] = clamp_word(current.current_ma / 10);
@@ -310,9 +317,13 @@ void DWIN_Process(uint32_t now_ms)
     update_cache();
     if ((int32_t)(now_ms - s_next_refresh_ms) >= 0) {
         DWIN_WriteWords(0x1000U, s_overview, 4U);
+        log_display_block(0x1000U, s_overview, 4U);
         DWIN_WriteWords(0x1004U, s_voltage, 8U);
+        log_display_block(0x1004U, s_voltage, 8U);
         DWIN_WriteWords(0x1012U, s_temperature, 8U);
+        log_display_block(0x1012U, s_temperature, 8U);
         DWIN_WriteWords(0x1021U, s_ir, 8U);
+        log_display_block(0x1021U, s_ir, 8U);
         s_next_refresh_ms = now_ms + DWIN_DISPLAY_REFRESH_MS;
     }
     if (s_boot_reads_done < 3U && s_pending_vp == 0U &&
