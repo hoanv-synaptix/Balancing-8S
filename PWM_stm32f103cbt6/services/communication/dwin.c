@@ -45,20 +45,6 @@ static uint16_t clamp_word(int32_t value)
     return value > 65535 ? 65535U : (uint16_t)value;
 }
 
-static void log_display_block(uint16_t vp, const uint16_t *data, uint8_t count)
-{
-    if (count == 4U) {
-        LOGI("DWIN", "TX display vp=0x%04x data=%04x %04x %04x %04x\r\n",
-             (unsigned)vp, (unsigned)data[0], (unsigned)data[1],
-             (unsigned)data[2], (unsigned)data[3]);
-    } else if (count == 8U) {
-        LOGI("DWIN", "TX display vp=0x%04x data=%04x %04x %04x %04x %04x %04x %04x %04x\r\n",
-             (unsigned)vp, (unsigned)data[0], (unsigned)data[1],
-             (unsigned)data[2], (unsigned)data[3], (unsigned)data[4],
-             (unsigned)data[5], (unsigned)data[6], (unsigned)data[7]);
-    }
-}
-
 static void send_frame(const uint8_t *data, uint8_t length)
 {
     const uint16_t sent = usart2_tx(data, length);
@@ -317,13 +303,9 @@ void DWIN_Process(uint32_t now_ms)
     update_cache();
     if ((int32_t)(now_ms - s_next_refresh_ms) >= 0) {
         DWIN_WriteWords(0x1000U, s_overview, 4U);
-        log_display_block(0x1000U, s_overview, 4U);
         DWIN_WriteWords(0x1004U, s_voltage, 8U);
-        log_display_block(0x1004U, s_voltage, 8U);
         DWIN_WriteWords(0x1012U, s_temperature, 8U);
-        log_display_block(0x1012U, s_temperature, 8U);
         DWIN_WriteWords(0x1021U, s_ir, 8U);
-        log_display_block(0x1021U, s_ir, 8U);
         s_next_refresh_ms = now_ms + DWIN_DISPLAY_REFRESH_MS;
     }
     if (s_boot_reads_done < 3U && s_pending_vp == 0U &&
