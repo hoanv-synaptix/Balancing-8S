@@ -88,10 +88,18 @@ uint16_t usart1_tx(const uint8_t *data, uint16_t len) {
 }
 
 uint16_t usart2_tx(const uint8_t *data, uint16_t len) {
+    HAL_StatusTypeDef status;
     HAL_GPIO_WritePin(RS485_DIR_GPIO_Port, RS485_DIR_Pin, GPIO_PIN_SET);
-    HAL_UART_Transmit(&huart2, (uint8_t *)data, len, 100);
+    status = HAL_UART_Transmit(&huart2, (uint8_t *)data, len, 100);
+    if (status == HAL_OK) {
+        const uint32_t started = HAL_GetTick();
+        while (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TC) == RESET &&
+               (uint32_t)(HAL_GetTick() - started) <= 100U) {
+        }
+        if (__HAL_UART_GET_FLAG(&huart2, UART_FLAG_TC) == RESET) status = HAL_TIMEOUT;
+    }
     HAL_GPIO_WritePin(RS485_DIR_GPIO_Port, RS485_DIR_Pin, GPIO_PIN_RESET);
-    return len;
+    return status == HAL_OK ? len : 0U;
 }
 
 uint16_t usart3_tx(const uint8_t *data, uint16_t len) {

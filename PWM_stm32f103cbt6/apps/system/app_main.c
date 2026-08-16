@@ -158,7 +158,7 @@ void app_main_init(void)
     /* HMI_PWR is active-high.  Power the DWIN/RS485 side before its first
      * frame and allow the display supply to settle. */
     HAL_GPIO_WritePin(HMI_PWR_GPIO_Port, HMI_PWR_Pin, GPIO_PIN_SET);
-    HAL_Delay(100U);
+    HAL_Delay(1500U);
     LOGI("DWIN", "HMI power enabled\r\n");
     usart2_init();
     DWIN_Init();
