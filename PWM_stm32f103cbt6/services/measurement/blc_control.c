@@ -20,19 +20,6 @@ static uint32_t ir_pulse_id(void)
     return (record != NULL) ? record->pulse_id : 0U;
 }
 
-static bool ir_capture_baseline(void)
-{
-    s_control.ir_sample_count = 0U;
-    for (uint8_t i = 0U; i < BLC_IR_SAMPLE_COUNT; ++i) {
-        if (!ADC_VrcInjectedRead(&s_control.ir_baseline_raw[i])) {
-            s_control.ir_flags |= BLC_IR_FLAG_BASELINE_ADC;
-            return false;
-        }
-        s_control.ir_sample_count++;
-    }
-    return true;
-}
-
 static bool ir_capture_loaded(void)
 {
     s_control.ir_sample_count = 0U;
@@ -65,19 +52,18 @@ static void ir_evaluate_and_log(uint32_t now_ms)
     const uint8_t cell = (uint8_t)(s_control.target_index + 1U);
     const BLC_IrRecord_t *record;
 
-    BLC_Ir_Evaluate(cell, s_control.ir_baseline_raw, s_control.ir_loaded_raw,
-                    s_control.ir_current_ma, s_control.ir_sample_count,
+    BLC_Ir_Evaluate(cell, s_control.ir_loaded_raw, s_control.ir_current_ma,
+                    s_control.ir_sample_count,
                     adc_get_vdd_uv(), now_ms, ir_pulse_id(),
                     s_control.ir_flags);
     record = BLC_Ir_GetRecord(cell);
     if (record != NULL) {
-        LOGI("BLCIR", "cell=%u valid=%u r=%ldmOhm base=%umV load=%umV "
-             "delta=%ldmV i=%ldmA span=%umV samples=%u flags=0x%08lx\r\n",
+        LOGI("BLCIR", "cell=%u valid=%u r=%ldmOhm load=%umV "
+             "i=%ldmA span=%umV samples=%u flags=0x%08lx\r\n",
              (unsigned)cell, record->valid ? 1U : 0U,
              (long)record->resistance_mohm,
-             (unsigned)record->vrc_baseline_mv,
              (unsigned)record->vrc_loaded_mv,
-             (long)record->vrc_delta_mv, (long)record->current_ma,
+             (long)record->current_ma,
              (unsigned)record->vrc_span_mv,
              (unsigned)record->sample_count,
              (unsigned long)record->flags);
@@ -205,6 +191,8 @@ void BLC_Control_Init(void)
     s_control.balance_time_ms = 0u;
     s_control.balance_config_time_ms = BLC_BALANCE_DEFAULT_TIME_MS;
     s_control.balance_relax_time_ms = BLC_BALANCE_RELAX_TIME_MS;
+    s_control.balance_relax_started_ms = 0u;
+    s_control.ir_pulse_started_ms = 0u;
     s_control.balance_elapsed_ms = 0u;
     s_control.scan_count = 0u;
     s_control.scan_generation = 0u;
@@ -228,6 +216,8 @@ void BLC_Control_Init(void)
     BLC_Ntc_Init();
     s_control.balance_active = false;
     s_control.balance_stop_requested = false;
+    s_control.ir_measurement_started = false;
+    s_control.ir_measurement_done = false;
     s_control.cell_valid_mask = 0u;
     s_control.min_raw = 0u;
     s_control.max_raw = 0u;
@@ -1026,17 +1016,10 @@ void BLC_Control_Process(uint32_t now_ms)
                      BLC_BALANCE_EN_TO_PWM_DELAY_MS)) {
             break;
         }
-        s_control.ir_flags = BLC_IR_FLAG_NONE;
-        s_control.ir_sample_count = 0U;
-        for (uint8_t i = 0U; i < BLC_IR_SAMPLE_COUNT; ++i) {
-            s_control.ir_baseline_raw[i] = 0U;
-            s_control.ir_loaded_raw[i] = 0U;
-            s_control.ir_current_ma[i] = 0;
-        }
         HAL_GPIO_WritePin(ANSW_IO_GPIO_Port, ANSW_IO_Pin, GPIO_PIN_SET);
         s_control.state_started_ms = now_ms;
         s_control.state = BLC_CONTROL_BALANCE_ANSW_HIGH;
-        LOGI("BLCIR", "answer pulse start cell=%u\r\n",
+        LOGI("BLC", "answer pulse start cell=%u\r\n",
              (unsigned)(s_control.target_index + 1u));
         break;
 
@@ -1066,7 +1049,6 @@ void BLC_Control_Process(uint32_t now_ms)
                      BLC_IR_POST_ANSW_DELAY_MS)) {
             break;
         }
-        (void)ir_capture_baseline();
         BLC_V4_PulseStart();
         if (!DCDC_PowerRequestStart()) {
             BLC_V4_Abort(BLC_V4_FLAG_DCDC_FAULT);
@@ -1076,56 +1058,9 @@ void BLC_Control_Process(uint32_t now_ms)
         s_control.balance_started_ms = now_ms;
         s_control.balance_elapsed_ms = 0u;
         s_control.state_started_ms = now_ms;
-        s_control.state = BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE;
+        s_control.state = BLC_CONTROL_BALANCE_RUN;
         LOGI("BLC", "balance PWM start cell=%u\r\n",
              (unsigned)(s_control.target_index + 1u));
-        break;
-
-    case BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE:
-        {
-            DCDC_PowerStatus_t dcdc_status;
-            if (!DCDC_PowerGetStatus(&dcdc_status)) {
-                enter_fault();
-                break;
-            }
-            s_control.balance_elapsed_ms = now_ms -
-                                           s_control.balance_started_ms;
-            if (dcdc_status.state == DCDC_STATE_FAULT) {
-                const bool recoverable_protection =
-                    !dcdc_status.protection_lockout &&
-                    (dcdc_status.fault == DCDC_FAULT_OVERVOLTAGE ||
-                     dcdc_status.fault == DCDC_FAULT_OVERCURRENT);
-                if (!recoverable_protection) {
-                    BLC_V4_MarkInvalid(BLC_V4_FLAG_DCDC_FAULT);
-                    enter_fault();
-                } else {
-                    BLC_V4_MarkInvalid(BLC_V4_FLAG_OVP_OCP);
-                    s_control.balance_stop_requested = true;
-                    s_control.state = BLC_CONTROL_BALANCE_POWER_STOP;
-                }
-                break;
-            }
-            if (dcdc_status.state == DCDC_STATE_PROTECTION_RECOVERY) {
-                s_control.balance_stop_requested = true;
-                s_control.state = BLC_CONTROL_BALANCE_POWER_STOP;
-                break;
-            }
-            if (s_control.balance_stop_requested ||
-                s_control.balance_elapsed_ms >= s_control.balance_time_ms) {
-                BLC_Ir_Invalidate((uint8_t)(s_control.target_index + 1U),
-                                  BLC_IR_FLAG_SAMPLE_INCOMPLETE, now_ms,
-                                  ir_pulse_id());
-                s_control.state = BLC_CONTROL_BALANCE_POWER_STOP;
-                break;
-            }
-            if (!elapsed(now_ms, s_control.balance_started_ms,
-                         BLC_IR_SAMPLE_DELAY_MS)) {
-                break;
-            }
-            (void)ir_capture_loaded();
-            ir_evaluate_and_log(now_ms);
-            s_control.state = BLC_CONTROL_BALANCE_RUN;
-        }
         break;
 
     case BLC_CONTROL_BALANCE_RUN:
@@ -1200,6 +1135,9 @@ void BLC_Control_Process(uint32_t now_ms)
             }
         }
         s_control.state_started_ms = now_ms;
+        s_control.balance_relax_started_ms = now_ms;
+        s_control.ir_measurement_started = false;
+        s_control.ir_measurement_done = false;
         s_control.state = BLC_CONTROL_BALANCE_RELAX;
         break;
 
@@ -1211,15 +1149,38 @@ void BLC_Control_Process(uint32_t now_ms)
             }
             break;
         }
-        if (!elapsed(now_ms, s_control.state_started_ms,
-                     s_control.balance_relax_time_ms)) {
-            break;
-        }
         if (s_control.balance_stop_requested) {
             BLC_V4_Abort(BLC_V4_FLAG_ROUTE_FAULT);
             s_control.balance_active = false;
             s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
             break;
+        }
+        {
+            const uint32_t relax_elapsed_ms = now_ms -
+                s_control.balance_relax_started_ms;
+            const uint32_t ir_start_ms = s_control.balance_relax_time_ms / 2U;
+            if (!s_control.ir_measurement_started &&
+                relax_elapsed_ms >= ir_start_ms) {
+                s_control.ir_flags = BLC_IR_FLAG_NONE;
+                s_control.ir_sample_count = 0U;
+                for (uint8_t i = 0U; i < BLC_IR_SAMPLE_COUNT; ++i) {
+                    s_control.ir_loaded_raw[i] = 0U;
+                    s_control.ir_current_ma[i] = 0;
+                }
+                s_control.ir_measurement_started = true;
+                HAL_GPIO_WritePin(ANSW_IO_GPIO_Port, ANSW_IO_Pin,
+                                  GPIO_PIN_SET);
+                s_control.state_started_ms = now_ms;
+                s_control.state = BLC_CONTROL_BALANCE_IR_ANSW_HIGH;
+                LOGI("BLCIR", "relax pulse start cell=%u elapsed=%lums\r\n",
+                     (unsigned)(s_control.target_index + 1U),
+                     (unsigned long)relax_elapsed_ms);
+                break;
+            }
+            if (!s_control.ir_measurement_done ||
+                relax_elapsed_ms < s_control.balance_relax_time_ms) {
+                break;
+            }
         }
         s_control.cell_valid_mask = 0u;
         s_control.scan_active = true;
@@ -1228,6 +1189,120 @@ void BLC_Control_Process(uint32_t now_ms)
         s_control.state_started_ms = now_ms;
         s_control.state = BLC_CONTROL_MEAS_SELECT;
         LOGI("BLC", "balance relax complete; rescan start\r\n");
+        break;
+
+    case BLC_CONTROL_BALANCE_IR_ANSW_HIGH:
+        if (s_control.balance_stop_requested) {
+            HAL_GPIO_WritePin(ANSW_IO_GPIO_Port, ANSW_IO_Pin,
+                              GPIO_PIN_RESET);
+            s_control.ir_measurement_done = true;
+            s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+            break;
+        }
+        if (!elapsed(now_ms, s_control.state_started_ms,
+                     BLC_IR_ANSW_HIGH_TIME_MS)) {
+            break;
+        }
+        HAL_GPIO_WritePin(ANSW_IO_GPIO_Port, ANSW_IO_Pin, GPIO_PIN_RESET);
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_IR_ANSW_POST_DELAY;
+        break;
+
+    case BLC_CONTROL_BALANCE_IR_ANSW_POST_DELAY:
+        if (s_control.balance_stop_requested) {
+            s_control.ir_measurement_done = true;
+            s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+            break;
+        }
+        if (!elapsed(now_ms, s_control.state_started_ms,
+                     BLC_IR_POST_ANSW_DELAY_MS)) {
+            break;
+        }
+        if (!DCDC_PowerRequestStart()) {
+            BLC_Ir_Invalidate((uint8_t)(s_control.target_index + 1U),
+                              BLC_IR_FLAG_CURRENT_INVALID, now_ms,
+                              ir_pulse_id());
+            s_control.ir_measurement_done = true;
+            LOGW("BLCIR", "relax pulse rejected cell=%u\r\n",
+                 (unsigned)(s_control.target_index + 1U));
+            s_control.state = BLC_CONTROL_BALANCE_RELAX;
+            break;
+        }
+        s_control.ir_pulse_started_ms = now_ms;
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE;
+        LOGI("BLCIR", "relax DCDC CV-CC start cell=%u\r\n",
+             (unsigned)(s_control.target_index + 1U));
+        break;
+
+    case BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE:
+        {
+            DCDC_PowerStatus_t dcdc_status;
+            if (!DCDC_PowerGetStatus(&dcdc_status)) {
+                enter_fault();
+                break;
+            }
+            if (dcdc_status.state == DCDC_STATE_FAULT) {
+                const bool recoverable_protection =
+                    !dcdc_status.protection_lockout &&
+                    (dcdc_status.fault == DCDC_FAULT_OVERVOLTAGE ||
+                     dcdc_status.fault == DCDC_FAULT_OVERCURRENT);
+                if (!recoverable_protection) {
+                    BLC_Ir_Invalidate((uint8_t)(s_control.target_index + 1U),
+                                      BLC_IR_FLAG_CURRENT_INVALID, now_ms,
+                                      ir_pulse_id());
+                    enter_fault();
+                } else {
+                    BLC_Ir_Invalidate((uint8_t)(s_control.target_index + 1U),
+                                      BLC_IR_FLAG_CURRENT_INVALID, now_ms,
+                                      ir_pulse_id());
+                    s_control.state = BLC_CONTROL_BALANCE_IR_POWER_STOP;
+                }
+                break;
+            }
+            if (dcdc_status.state == DCDC_STATE_PROTECTION_RECOVERY) {
+                BLC_Ir_Invalidate((uint8_t)(s_control.target_index + 1U),
+                                  BLC_IR_FLAG_CURRENT_INVALID, now_ms,
+                                  ir_pulse_id());
+                s_control.state = BLC_CONTROL_BALANCE_IR_POWER_STOP;
+                break;
+            }
+            if (!elapsed(now_ms, s_control.ir_pulse_started_ms,
+                         BLC_IR_SAMPLE_DELAY_MS)) {
+                break;
+            }
+            (void)ir_capture_loaded();
+            ir_evaluate_and_log(now_ms);
+            if (!DCDC_PowerRequestStop()) {
+                enter_fault();
+                break;
+            }
+            s_control.state_started_ms = now_ms;
+            s_control.state = BLC_CONTROL_BALANCE_IR_WAIT_POWER_OFF;
+        }
+        break;
+
+    case BLC_CONTROL_BALANCE_IR_POWER_STOP:
+        HAL_GPIO_WritePin(ANSW_IO_GPIO_Port, ANSW_IO_Pin, GPIO_PIN_RESET);
+        if (!DCDC_PowerRequestStop()) {
+            enter_fault();
+            break;
+        }
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_IR_WAIT_POWER_OFF;
+        break;
+
+    case BLC_CONTROL_BALANCE_IR_WAIT_POWER_OFF:
+        if (!DCDC_PowerIsSafeToMeasure()) {
+            if (elapsed(now_ms, s_control.state_started_ms,
+                        DCDC_STOP_TIMEOUT_MS)) {
+                enter_fault();
+            }
+            break;
+        }
+        s_control.ir_measurement_done = true;
+        s_control.state_started_ms = now_ms;
+        s_control.state = BLC_CONTROL_BALANCE_RELAX;
         break;
 
     case BLC_CONTROL_BALANCE_COMPLETE:

@@ -167,30 +167,35 @@ The value is stored in RAM and resets to the firmware default after reboot.
 Balancing stops when the measured cell delta is less than or equal to this
 threshold.
 
-### Internal-resistance capture during balance
+### Internal-resistance capture during relax
 
-Each balance pulse also captures the selected cell's internal resistance in RAM.
-The timing is PB2/`ANSW_IO` high for 5 ms, low for 5 ms, then DCDC starts; VRC
-on PB1/ADC1_IN9 and the actual DCDC current are sampled eight times 50 ms after
-PWM starts. The reported value uses the median samples and subtracts the VRC
-baseline taken before DCDC starts:
+The selected cell's internal resistance is captured once during the middle of
+its post-balance relax interval. Balance PWM is already off before the capture
+starts. PB2/`ANSW_IO` is high for 5 ms, low for 5 ms, then a guarded DCDC
+CV-CC pulse starts using the active DCDC configuration. The CV loop generates
+Iref, `IMAX_MA` limits it, and the CC loop controls the actual current. The
+existing 100 ms soft-start is retained; VRC on PB1/ADC1_IN9 and the actual DCDC
+current are sampled eight times 150 ms after the pulse starts:
 
 ```text
-R_mOhm = (VRC_loaded_mV - VRC_baseline_mV) * 10000 /
+R_mOhm = VRC_loaded_mV * 10000 /
          (gain_x10 * I_DCDC_mA)
 ```
 
-Default gain is 8.6 (`GAIN_X10=86`) and the default minimum current is 100 mA.
-Change them only while BLC is idle:
+The reported resistance uses the actual current measured on PA7. The active
+`IMAX_MA` must be high enough to produce a measurable pulse and remains subject
+to OCP/OVP. Default gain is 8.6 (`GAIN_X10=86`) and the default minimum valid
+current is 100 mA. Change the gain and validity threshold only while BLC is
+idle:
 
 ```text
 BLC IR CONFIG 86 100
 BLC STATUS
 ```
 
-An ADC/current capture error marks that IR record invalid but does not stop the
-balance pulse. `BLC STATUS` prints the current IR configuration and one RAM
-record for every cell.
+An ADC/current capture error marks that IR record invalid and safely stops only
+the test pulse; the balance cycle remains stopped during relax. `BLC STATUS`
+prints the current IR configuration and one RAM record for every cell.
 
 ### Cell NTC temperature telemetry
 

@@ -90,6 +90,7 @@ bool DCDC_PowerSetCurrentCalibration(
 /** @brief Request guarded PWM start after config and calibration checks. */
 bool DCDC_PowerRequestStart(void);
 
+
 /** @brief Request controlled PWM stop. */
 bool DCDC_PowerRequestStop(void);
 

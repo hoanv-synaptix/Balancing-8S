@@ -96,8 +96,8 @@ void BLC_Ir_Invalidate(uint8_t cell, uint32_t flags, uint32_t timestamp_ms,
     record->sample_count = 0U;
 }
 
-void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *baseline_raw,
-                     const uint16_t *loaded_raw, const int32_t *current_ma,
+void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *loaded_raw,
+                     const int32_t *current_ma,
                      uint8_t sample_count, uint32_t vdda_uv,
                      uint32_t timestamp_ms, uint32_t pulse_id,
                      uint32_t preexisting_flags)
@@ -107,8 +107,8 @@ void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *baseline_raw,
     uint16_t raw_max;
     uint32_t flags = preexisting_flags;
 
-    if (cell < 1U || cell > BLC_IR_CELL_COUNT || baseline_raw == NULL ||
-        loaded_raw == NULL || current_ma == NULL || vdda_uv == 0U) {
+    if (cell < 1U || cell > BLC_IR_CELL_COUNT || loaded_raw == NULL ||
+        current_ma == NULL || vdda_uv == 0U) {
         BLC_Ir_Invalidate(cell, flags | BLC_IR_FLAG_SAMPLE_INCOMPLETE,
                           timestamp_ms, pulse_id);
         return;
@@ -127,9 +127,7 @@ void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *baseline_raw,
     raw_min = loaded_raw[0];
     raw_max = loaded_raw[0];
     for (uint8_t i = 0U; i < sample_count; ++i) {
-        if (baseline_raw[i] <= BLC_IR_RAW_LOW_RAIL ||
-            baseline_raw[i] >= BLC_IR_RAW_HIGH_RAIL ||
-            loaded_raw[i] <= BLC_IR_RAW_LOW_RAIL ||
+        if (loaded_raw[i] <= BLC_IR_RAW_LOW_RAIL ||
             loaded_raw[i] >= BLC_IR_RAW_HIGH_RAIL) {
             record->flags |= BLC_IR_FLAG_ADC_RAIL;
         }
@@ -140,17 +138,13 @@ void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *baseline_raw,
             raw_max = loaded_raw[i];
         }
     }
-    record->vrc_baseline_raw = median_u16(baseline_raw, sample_count);
     record->vrc_loaded_raw = median_u16(loaded_raw, sample_count);
-    record->vrc_baseline_mv = raw_to_mv(record->vrc_baseline_raw, vdda_uv);
     record->vrc_loaded_mv = raw_to_mv(record->vrc_loaded_raw, vdda_uv);
-    record->vrc_delta_mv = (int32_t)record->vrc_loaded_mv -
-                           (int32_t)record->vrc_baseline_mv;
     record->vrc_span_mv = raw_to_mv((uint16_t)(raw_max - raw_min), vdda_uv);
     record->current_ma = median_i32(current_ma, sample_count);
 
-    if (record->vrc_delta_mv <= 0) {
-        record->flags |= BLC_IR_FLAG_NON_POSITIVE_DELTA;
+    if (record->vrc_loaded_mv == 0U) {
+        record->flags |= BLC_IR_FLAG_NON_POSITIVE_VRC;
     }
     if (record->current_ma <= 0) {
         record->flags |= BLC_IR_FLAG_CURRENT_INVALID;
@@ -160,7 +154,7 @@ void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *baseline_raw,
     if (record->flags != BLC_IR_FLAG_NONE) {
         return;
     }
-    record->resistance_mohm = (int32_t)(((int64_t)record->vrc_delta_mv *
+    record->resistance_mohm = (int32_t)(((int64_t)record->vrc_loaded_mv *
                                           10000LL +
                                           ((int64_t)s_config.gain_x10 *
                                            record->current_ma) / 2LL) /

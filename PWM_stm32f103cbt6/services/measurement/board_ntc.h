@@ -5,9 +5,10 @@
 #include <stdint.h>
 
 #define BOARD_NTC_SAMPLE_INTERVAL_MS 1000UL
+#define BOARD_NTC_STARTUP_DELAY_MS   3000UL
 #define BOARD_NTC_SAMPLE_COUNT        8U
 #define BOARD_NTC_R25_OHM             10000UL
-#define BOARD_NTC_BETA                3950UL
+#define BOARD_NTC_BETA                3453UL
 #define BOARD_NTC_PULLUP_OHM          150000UL
 #define BOARD_NTC_DEFAULT_MAX_TEMP_X10 1000
 #define BOARD_NTC_MIN_MAX_TEMP_X10    0

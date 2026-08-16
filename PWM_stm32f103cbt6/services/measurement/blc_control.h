@@ -59,12 +59,16 @@ typedef enum
     BLC_CONTROL_BALANCE_PRE_PWM_DELAY,
     BLC_CONTROL_BALANCE_ANSW_HIGH,
     BLC_CONTROL_BALANCE_ANSW_POST_DELAY,
-    BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE,
     BLC_CONTROL_BALANCE_RUN,
     BLC_CONTROL_BALANCE_POWER_STOP,
     BLC_CONTROL_BALANCE_WAIT_POWER_OFF,
     BLC_CONTROL_BALANCE_ROUTE_STOP,
     BLC_CONTROL_BALANCE_RELAX,
+    BLC_CONTROL_BALANCE_IR_ANSW_HIGH,
+    BLC_CONTROL_BALANCE_IR_ANSW_POST_DELAY,
+    BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE,
+    BLC_CONTROL_BALANCE_IR_POWER_STOP,
+    BLC_CONTROL_BALANCE_IR_WAIT_POWER_OFF,
     BLC_CONTROL_BALANCE_COMPLETE,
     BLC_CONTROL_FAULT
 } BLC_ControlState_t;
@@ -77,6 +81,8 @@ typedef struct
     uint32_t balance_time_ms;
     uint32_t balance_config_time_ms;
     uint32_t balance_relax_time_ms;
+    uint32_t balance_relax_started_ms;
+    uint32_t ir_pulse_started_ms;
     uint32_t balance_elapsed_ms;
     uint32_t scan_count;
     uint32_t scan_generation;
@@ -103,10 +109,11 @@ typedef struct
     uint32_t measurement_auto_next_ms;
     bool balance_active;
     bool balance_stop_requested;
+    bool ir_measurement_started;
+    bool ir_measurement_done;
     bool waiting_power_safe;
     uint32_t adc_error_count;
     uint32_t route_error_count;
-    uint16_t ir_baseline_raw[BLC_IR_SAMPLE_COUNT];
     uint16_t ir_loaded_raw[BLC_IR_SAMPLE_COUNT];
     int32_t ir_current_ma[BLC_IR_SAMPLE_COUNT];
     uint8_t ir_sample_count;

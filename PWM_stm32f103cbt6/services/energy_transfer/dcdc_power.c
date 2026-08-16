@@ -211,7 +211,7 @@ bool DCDC_PowerSetCurrentCalibration(
 }
 
 /** @brief Request a guarded DCDC start after config/sample validation. */
-bool DCDC_PowerRequestStart(void)
+static bool dcdc_power_request_start_internal(void)
 {
     /* PLECS enable/start command.  Hardware feedback and calibration must be
      * valid before the plant is allowed to receive PWM. */
@@ -277,6 +277,11 @@ bool DCDC_PowerRequestStart(void)
     s_status.state_timestamp_ms = HAL_GetTick();
     s_protection_stable_since_ms = s_status.state_timestamp_ms;
     return true;
+}
+
+bool DCDC_PowerRequestStart(void)
+{
+    return dcdc_power_request_start_internal();
 }
 
 /** @brief Request a controlled transition to PWM-off state. */
@@ -537,8 +542,7 @@ void DCDC_PowerProcess(uint32_t now_ms)
                     ? DCDC_STATE_CV_RUN : DCDC_STATE_CC_RUN;
             } else {
                 s_ramp_current_ma = (int32_t)(((int64_t)
-                    s_config.current_setpoint_ma * elapsed_ms) /
-                    ramp_time_ms);
+                    s_config.current_setpoint_ma * elapsed_ms) / ramp_time_ms);
             }
         }
         break;

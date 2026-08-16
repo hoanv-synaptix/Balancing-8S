@@ -87,7 +87,7 @@ void board_ntc_init(void)
 {
     s_status = (board_ntc_status_t){0};
     s_status.max_temperature_x10 = BOARD_NTC_DEFAULT_MAX_TEMP_X10;
-    s_next_sample_ms = HAL_GetTick();
+    s_next_sample_ms = HAL_GetTick() + BOARD_NTC_STARTUP_DELAY_MS;
 }
 
 void board_ntc_process(uint32_t now_ms)

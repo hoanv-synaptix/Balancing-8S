@@ -182,15 +182,12 @@ static void print_blc_status(void)
         if (ir_record == NULL) {
             continue;
         }
-        LOGI("BLCIR", "cell=%u valid=%u r=%ldmOhm base=%u/%umV load=%u/%umV "
-             "delta=%ldmV i=%ldmA span=%umV samples=%u pulse=%lu flags=0x%08lx\r\n",
+        LOGI("BLCIR", "cell=%u valid=%u r=%ldmOhm load=%u/%umV "
+             "i=%ldmA span=%umV samples=%u pulse=%lu flags=0x%08lx\r\n",
              (unsigned)cell, ir_record->valid ? 1U : 0U,
              (long)ir_record->resistance_mohm,
-             (unsigned)ir_record->vrc_baseline_raw,
-             (unsigned)ir_record->vrc_baseline_mv,
              (unsigned)ir_record->vrc_loaded_raw,
              (unsigned)ir_record->vrc_loaded_mv,
-             (long)ir_record->vrc_delta_mv,
              (long)ir_record->current_ma,
              (unsigned)ir_record->vrc_span_mv,
              (unsigned)ir_record->sample_count,
