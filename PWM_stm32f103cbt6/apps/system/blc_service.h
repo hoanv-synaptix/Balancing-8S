@@ -14,6 +14,7 @@ BLC_Result_t BLC_Service_SetManualPwm(bool enable);
 bool BLC_Service_IsManualPwmActive(void);
 BLC_Result_t BLC_Service_Stop(void);
 void BLC_Service_ForceSafeState(void);
+BLC_Result_t BLC_Service_RecoverSafeState(void);
 const BLC_HandleTypeDef *BLC_Service_GetHandle(void);
 
 #endif /* BLC_SERVICE_H */

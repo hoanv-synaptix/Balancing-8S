@@ -117,8 +117,8 @@ static void dcdc_power_protection_fault(DCDC_Fault_t fault,
     }
     s_status.state_timestamp_ms = now_ms;
     s_protection_recovery_deadline_ms =
-        now_ms + DCDC_PROTECTION_RECOVERY_DELAY_MS;
-    s_status.recovery_remaining_ms = DCDC_PROTECTION_RECOVERY_DELAY_MS;
+        now_ms + DCDC_RECOVERY_COOLDOWN_MS;
+    s_status.recovery_remaining_ms = DCDC_RECOVERY_COOLDOWN_MS;
 
     if (s_status.protection_trip_count >=
         DCDC_PROTECTION_MAX_CONSECUTIVE_TRIPS) {
@@ -135,7 +135,7 @@ bool DCDC_PowerInit(void)
 {
     DCDC_ConfigReset(&s_config);
     s_status.state = DCDC_STATE_IDLE;
-    s_status.mode = DCDC_MODE_CC;
+    s_status.mode = DCDC_MODE_CC_CV;
     s_status.fault = DCDC_FAULT_NONE;
     s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
     s_status.current_reference_ma = 0;
@@ -162,6 +162,11 @@ bool DCDC_PowerInit(void)
         return false;
     }
     if (!DCDC_ControllerInit(&s_config)) {
+        s_status.fault = DCDC_FAULT_CONFIG;
+        s_status.state = DCDC_STATE_FAULT;
+        return false;
+    }
+    if (!DCDC_ControllerSetMode(DCDC_MODE_CC_CV)) {
         s_status.fault = DCDC_FAULT_CONFIG;
         s_status.state = DCDC_STATE_FAULT;
         return false;
@@ -340,7 +345,8 @@ bool DCDC_PowerCheckProtectionRecovery(void)
 {
     uint16_t voltage_raw;
     uint16_t current_raw;
-    if (s_status.state != DCDC_STATE_PROTECTION_RECOVERY ||
+    if ((s_status.state != DCDC_STATE_PROTECTION_RECOVERY &&
+         s_status.state != DCDC_STATE_FAULT) ||
         !adc_is_vdda_valid() ||
         !adc_read_dcdc_feedback_raw(&voltage_raw, &current_raw)) {
         return false;
@@ -357,6 +363,45 @@ bool DCDC_PowerCheckProtectionRecovery(void)
          (int32_t)DCDC_OCP_RECOVERY_THRESHOLD_PERMILLE) / 1000;
 
     return voltage_mv < ovp_recovery_mv && current_ma < ocp_recovery_ma;
+}
+
+bool DCDC_PowerRecoverToIdle(void)
+{
+    if (s_status.state == DCDC_STATE_IDLE) {
+        return true;
+    }
+    if (s_status.state != DCDC_STATE_FAULT &&
+        s_status.state != DCDC_STATE_PROTECTION_RECOVERY) {
+        return false;
+    }
+    if (!adc_is_vdda_valid() || s_status.duty_permille != 0U ||
+        s_status.current_reference_ma != 0 ||
+        s_status.current_reference_limit_ma != 0) {
+        return false;
+    }
+    if ((s_status.fault == DCDC_FAULT_OVERVOLTAGE ||
+         s_status.fault == DCDC_FAULT_OVERCURRENT) &&
+        !DCDC_PowerCheckProtectionRecovery()) {
+        return false;
+    }
+
+    DCDC_ControllerReset();
+    dcdc_voltage_stop();
+    s_ramp_current_ma = 0;
+    s_cv_current_limit_ma = 0;
+    s_status.duty_permille = DCDC_DUTY_MIN_PERMILLE;
+    s_status.current_reference_ma = 0;
+    s_status.current_reference_limit_ma = 0;
+    s_status.fault = DCDC_FAULT_NONE;
+    s_status.last_protection_fault = DCDC_FAULT_NONE;
+    s_status.protection_trip_count = 0U;
+    s_status.protection_lockout = false;
+    s_status.recovery_remaining_ms = 0U;
+    s_status.state = DCDC_STATE_IDLE;
+    s_status.state_timestamp_ms = HAL_GetTick();
+    s_protection_recovery_deadline_ms = 0U;
+    s_protection_stable_since_ms = s_status.state_timestamp_ms;
+    return true;
 }
 
 /** @brief Run lifecycle transitions outside the 10 kHz control interrupt. */

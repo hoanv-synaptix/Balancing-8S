@@ -3,9 +3,9 @@
 #include <stddef.h>
 
 const DCDC_RuntimeConfig_t g_dcdc_default_config = {
-    .voltage_setpoint_mv = 0,
-    .current_setpoint_ma = 0,
-    .current_max_ma = 0,
+    .voltage_setpoint_mv = DCDC_DEFAULT_VOLTAGE_SETPOINT_MV,
+    .current_setpoint_ma = DCDC_DEFAULT_CURRENT_SETPOINT_MA,
+    .current_max_ma = DCDC_DEFAULT_CURRENT_MAX_MA,
     .current_kp = DCDC_DEFAULT_CURRENT_KP,
     .current_ki = DCDC_DEFAULT_CURRENT_KI,
     .voltage_kp = DCDC_DEFAULT_VOLTAGE_KP,
@@ -14,9 +14,9 @@ const DCDC_RuntimeConfig_t g_dcdc_default_config = {
     .duty_max_permille = DCDC_DUTY_MAX_PERMILLE,
     .soft_start_time_ms = DCDC_SOFT_START_TIME_MS,
     .soft_stop_time_ms = DCDC_SOFT_STOP_TIME_MS,
-    .overvoltage_limit_mv = 0,
+    .overvoltage_limit_mv = DCDC_DEFAULT_OVERVOLTAGE_LIMIT_MV,
     .undervoltage_limit_mv = 0,
-    .overcurrent_limit_ma = 0
+    .overcurrent_limit_ma = DCDC_DEFAULT_OVERCURRENT_LIMIT_MA
 };
 
 /** @brief Validate runtime DCDC limits and setpoints before activation. */

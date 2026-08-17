@@ -116,6 +116,10 @@ void BLC_Process(BLC_HandleTypeDef *ctx, uint32_t now_ms);
 BLC_Result_t BLC_RequestStop(BLC_HandleTypeDef *ctx);
 BLC_Result_t BLC_ConfirmPwmOff(BLC_HandleTypeDef *ctx);
 void BLC_ForceSafeState(BLC_HandleTypeDef *ctx);
+
+/* Reinitialize the route driver after a forced-safe fault state. */
+BLC_Result_t BLC_RecoverSafeState(BLC_HandleTypeDef *ctx,
+                                  uint32_t step_delay_ms);
 bool BLC_IsIdle(const BLC_HandleTypeDef *ctx);
 bool BLC_IsReadyForPwm(const BLC_HandleTypeDef *ctx);
 bool BLC_IsBalancing(const BLC_HandleTypeDef *ctx);

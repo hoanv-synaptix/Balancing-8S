@@ -122,6 +122,9 @@ void DCDC_PowerForceSafe(void);
 /** @brief Check whether a protection recovery may return to IDLE. */
 bool DCDC_PowerCheckProtectionRecovery(void);
 
+/** @brief Clear a safe DCDC fault and return the power manager to IDLE. */
+bool DCDC_PowerRecoverToIdle(void);
+
 /**
  * @brief Copy current lifecycle status.
  * @param status Destination; NULL returns false.

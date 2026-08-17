@@ -14,6 +14,50 @@ static BLC_Control_t s_control;
 static void enter_fault(void);
 static bool request_measurement_cell(uint8_t channel, bool allow_auto);
 
+static bool balance_sequence_active(void)
+{
+    return s_control.balance_active ||
+           (s_control.state >= BLC_CONTROL_BALANCE_ROUTE_START &&
+            s_control.state <= BLC_CONTROL_BALANCE_RECOVERY);
+}
+
+static void schedule_next_auto_scan(uint32_t now_ms)
+{
+#if BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO
+    s_control.auto_next_scan_ms = now_ms + BLC_AUTO_SCAN_INTERVAL_MS;
+#else
+    (void)now_ms;
+#endif
+}
+
+static void begin_balance_recovery(uint32_t now_ms)
+{
+    if (s_control.state == BLC_CONTROL_BALANCE_RECOVERY) return;
+
+    if (s_control.recovery_retry_count < UINT8_MAX) {
+        ++s_control.recovery_retry_count;
+    }
+    s_control.recovery_cycle_cooldown =
+        s_control.recovery_retry_count >= BLC_BALANCE_MAX_RECOVERY_RETRIES;
+    s_control.recovery_started_ms = now_ms;
+    s_control.balance_stop_requested = false;
+    s_control.scan_active = false;
+    s_control.waiting_power_safe = false;
+    s_control.auto_scan_pending = false;
+    s_control.resume_after_scan = false;
+    BLC_Service_ForceSafeState();
+    HAL_GPIO_WritePin(ANSW_IO_GPIO_Port, ANSW_IO_Pin, GPIO_PIN_RESET);
+    BLC_V4_Abort(BLC_V4_FLAG_DCDC_FAULT | BLC_V4_FLAG_ROUTE_FAULT);
+    s_control.balance_active = true;
+    s_control.state_started_ms = now_ms;
+    s_control.state = BLC_CONTROL_BALANCE_RECOVERY;
+    LOGW("BLC", "recovery start retry=%u cooldown=%lums\r\n",
+         (unsigned)s_control.recovery_retry_count,
+         (unsigned long)(s_control.recovery_cycle_cooldown
+             ? BLC_BALANCE_CYCLE_COOLDOWN_MS
+             : BLC_BALANCE_RECOVERY_COOLDOWN_MS));
+}
+
 static uint32_t ir_pulse_id(void)
 {
     const BLC_V4_PulseRecord_t *record = BLC_V4_GetRecord();
@@ -121,6 +165,10 @@ static bool cell_scan_valid(void)
 
 static void enter_fault(void)
 {
+    if (balance_sequence_active()) {
+        begin_balance_recovery(HAL_GetTick());
+        return;
+    }
     if (s_control.state == BLC_CONTROL_FAULT) {
         return;
     }
@@ -228,6 +276,12 @@ void BLC_Control_Init(void)
     s_control.route_error_count = 0u;
     s_control.ir_sample_count = 0u;
     s_control.ir_flags = BLC_IR_FLAG_NONE;
+    s_control.auto_scan_pending = false;
+    s_control.recovery_cycle_cooldown = false;
+    s_control.recovery_scan_pending = false;
+    s_control.recovery_retry_count = 0U;
+    s_control.recovery_started_ms = 0U;
+    s_control.auto_next_scan_ms = HAL_GetTick() + BLC_AUTO_START_DELAY_MS;
 
     for (uint8_t i = 0u; i < BLC_CONTROL_CELL_COUNT; i++) {
         s_control.cell_raw[i] = 0u;
@@ -655,6 +709,19 @@ void BLC_Control_Process(uint32_t now_ms)
 
     switch (s_control.state) {
     case BLC_CONTROL_MEAS_IDLE:
+#if BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO
+        if (!s_control.scan_active && !s_control.balance_active &&
+            !s_control.measurement_auto &&
+            deadline_reached(now_ms, s_control.auto_next_scan_ms)) {
+            s_control.auto_scan_pending = true;
+            s_control.resume_after_scan = true;
+            if (!BLC_Control_RequestScan()) {
+                s_control.auto_scan_pending = false;
+                s_control.resume_after_scan = false;
+                schedule_next_auto_scan(now_ms);
+            }
+        }
+#endif
         if (s_control.scan_auto && !s_control.scan_active &&
             !s_control.balance_active &&
             deadline_reached(now_ms, s_control.scan_auto_next_ms)) {
@@ -891,6 +958,12 @@ void BLC_Control_Process(uint32_t now_ms)
         if (BLC_IsIdle(route) &&
             BLC_GetOwner(route) == BLC_OWNER_NONE &&
             !route->measurement_route_active) {
+            const uint8_t completed_channel = s_control.measurement_channel;
+            const bool completed_scan =
+                s_control.scan_active &&
+                completed_channel == BLC_CONTROL_CELL_COUNT &&
+                s_control.pending_measurement_channel == 0u;
+            const bool completed_scan_valid = cell_scan_valid();
             const uint8_t pending_channel =
                 s_control.pending_measurement_channel;
 
@@ -917,10 +990,17 @@ void BLC_Control_Process(uint32_t now_ms)
                     (uint8_t)((1u << BLC_CONTROL_CELL_COUNT) - 1u)) {
                     finish_cell_scan();
                 }
-                if (s_control.scan_active && cell_scan_valid()) {
+                if (completed_scan && completed_scan_valid) {
                     s_control.scan_active = false;
                     s_control.scan_count++;
                     finish_cell_scan();
+                    if (s_control.recovery_scan_pending) {
+                        s_control.recovery_scan_pending = false;
+                        s_control.recovery_retry_count = 0U;
+                        s_control.recovery_cycle_cooldown = false;
+                        LOGI("BLC", "recovery scan valid=0x%02x\r\n",
+                             (unsigned)s_control.cell_valid_mask);
+                    }
                     if (s_control.scan_auto) {
                         s_control.scan_auto_next_ms = now_ms +
                                                      s_control.scan_auto_interval_ms;
@@ -937,6 +1017,23 @@ void BLC_Control_Process(uint32_t now_ms)
                                 BLC_CONTROL_BALANCE_ROUTE_START;
                         }
                     }
+                    if (s_control.resume_after_scan) {
+                        s_control.resume_after_scan = false;
+                        s_control.auto_scan_pending = false;
+                        s_control.balance_active = false;
+                        if (!BLC_Control_RequestBalanceStart(0u)) {
+                            schedule_next_auto_scan(now_ms);
+                        }
+                    }
+                } else if (completed_scan) {
+                    s_control.scan_active = false;
+                    s_control.balance_active = false;
+                    s_control.resume_after_scan = false;
+                    s_control.auto_scan_pending = false;
+                    s_control.recovery_scan_pending = false;
+                    LOGW("BLC", "scan invalid after recovery valid=0x%02x\r\n",
+                         (unsigned)s_control.cell_valid_mask);
+                    schedule_next_auto_scan(now_ms);
                 }
             }
         }
@@ -1305,11 +1402,55 @@ void BLC_Control_Process(uint32_t now_ms)
         s_control.state = BLC_CONTROL_BALANCE_RELAX;
         break;
 
+    case BLC_CONTROL_BALANCE_RECOVERY:
+        {
+            const uint32_t cooldown_ms = s_control.recovery_cycle_cooldown
+                ? BLC_BALANCE_CYCLE_COOLDOWN_MS
+                : BLC_BALANCE_RECOVERY_COOLDOWN_MS;
+            if (!elapsed(now_ms, s_control.recovery_started_ms,
+                         cooldown_ms)) {
+                break;
+            }
+            LOGI("BLC", "recovery wait complete cooldown=%lums\r\n",
+                 (unsigned long)cooldown_ms);
+            if (!DCDC_PowerRecoverToIdle()) {
+                break;
+            }
+            if (BLC_Service_RecoverSafeState() != BLC_OK) {
+                LOGW("BLC", "recovery route reinit failed\r\n");
+                break;
+            }
+            s_control.balance_active = false;
+            s_control.balance_stop_requested = false;
+            s_control.cell_valid_mask = 0u;
+            s_control.scan_active = false;
+            s_control.measurement_channel = 0u;
+            s_control.pending_measurement_channel = 0u;
+            s_control.recovery_scan_pending = true;
+            s_control.resume_after_scan =
+                !s_control.recovery_cycle_cooldown ||
+                (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO);
+            s_control.auto_scan_pending = s_control.resume_after_scan;
+            s_control.state = BLC_CONTROL_MEAS_IDLE;
+            if (!BLC_Control_RequestScan()) {
+                s_control.recovery_scan_pending = false;
+                s_control.resume_after_scan = false;
+                s_control.auto_scan_pending = false;
+                schedule_next_auto_scan(now_ms);
+                LOGW("BLC", "recovery scan request rejected\r\n");
+            } else {
+                LOGI("BLC", "recovery scan start retry=%u\r\n",
+                     (unsigned)s_control.recovery_retry_count);
+            }
+        }
+        break;
+
     case BLC_CONTROL_BALANCE_COMPLETE:
         s_control.balance_active = false;
         s_control.balance_stop_requested = false;
         s_control.balance_elapsed_ms = 0u;
         s_control.state = BLC_CONTROL_MEAS_IDLE;
+        schedule_next_auto_scan(now_ms);
         LOGI("BLC", "balance complete delta_mv=%u scans=%lu\r\n",
              (unsigned)g_bms.cell_voltage_diff_mv,
              (unsigned long)s_control.scan_count);

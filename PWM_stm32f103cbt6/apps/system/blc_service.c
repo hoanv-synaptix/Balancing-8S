@@ -189,6 +189,17 @@ void BLC_Service_ForceSafeState(void)
     BLC_ForceSafeState(&s_blc);
 }
 
+BLC_Result_t BLC_Service_RecoverSafeState(void)
+{
+    const BLC_Result_t result = BLC_RecoverSafeState(
+        &s_blc, BLC_INTER_ROUTE_DEADTIME_MS);
+    if (result == BLC_OK) {
+        s_phase_pwm_active = false;
+        s_manual_pwm_active = false;
+    }
+    return result;
+}
+
 const BLC_HandleTypeDef *BLC_Service_GetHandle(void)
 {
     return &s_blc;

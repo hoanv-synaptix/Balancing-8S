@@ -21,6 +21,11 @@
 #define BLC_BALANCE_RELAX_TIME_MIN_MS 10UL
 #define BLC_BALANCE_RELAX_TIME_MAX_MS 60000UL
 #define BLC_BALANCE_EN_TO_PWM_DELAY_MS 100UL
+#define BLC_BALANCE_RECOVERY_COOLDOWN_MS 3000UL
+#define BLC_BALANCE_CYCLE_COOLDOWN_MS    30000UL
+#define BLC_BALANCE_MAX_RECOVERY_RETRIES 5U
+#define BLC_AUTO_START_DELAY_MS          2000UL
+#define BLC_AUTO_SCAN_INTERVAL_MS        1000UL
 #define BLC_SCAN_AUTO_MIN_INTERVAL_MS 1000UL
 #define BLC_SCAN_AUTO_MAX_INTERVAL_MS 60000UL
 #define BLC_ADC_MAX_COUNT            DCDC_ADC_RESOLUTION_COUNTS
@@ -41,6 +46,18 @@
 /* Legacy compile-time fallback. Runtime control uses delta_threshold_mv. */
 #ifndef BLC_DELTA_THRESHOLD_RAW
 #define BLC_DELTA_THRESHOLD_RAW      DCDC_BLC_DELTA_THRESHOLD_RAW
+#endif
+
+#define BLC_OPERATION_MODE_MANUAL    0U
+#define BLC_OPERATION_MODE_AUTO      1U
+
+#ifndef BLC_OPERATION_MODE
+#define BLC_OPERATION_MODE            BLC_OPERATION_MODE_MANUAL
+#endif
+
+#if (BLC_OPERATION_MODE != BLC_OPERATION_MODE_MANUAL) && \
+    (BLC_OPERATION_MODE != BLC_OPERATION_MODE_AUTO)
+#error "BLC_OPERATION_MODE must be MANUAL or AUTO"
 #endif
 
 typedef enum
@@ -69,6 +86,7 @@ typedef enum
     BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE,
     BLC_CONTROL_BALANCE_IR_POWER_STOP,
     BLC_CONTROL_BALANCE_IR_WAIT_POWER_OFF,
+    BLC_CONTROL_BALANCE_RECOVERY,
     BLC_CONTROL_BALANCE_COMPLETE,
     BLC_CONTROL_FAULT
 } BLC_ControlState_t;
@@ -111,6 +129,13 @@ typedef struct
     bool balance_stop_requested;
     bool ir_measurement_started;
     bool ir_measurement_done;
+    bool auto_scan_pending;
+    bool resume_after_scan;
+    bool recovery_cycle_cooldown;
+    bool recovery_scan_pending;
+    uint8_t recovery_retry_count;
+    uint32_t recovery_started_ms;
+    uint32_t auto_next_scan_ms;
     bool waiting_power_safe;
     uint32_t adc_error_count;
     uint32_t route_error_count;

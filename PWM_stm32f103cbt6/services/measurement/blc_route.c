@@ -881,6 +881,19 @@ void BLC_ForceSafeState(BLC_HandleTypeDef *ctx)
     }
 }
 
+BLC_Result_t BLC_RecoverSafeState(BLC_HandleTypeDef *ctx,
+                                  uint32_t step_delay_ms)
+{
+    if (ctx == NULL || ctx->driver == NULL || step_delay_ms == 0U) {
+        return BLC_INVALID_ARGUMENT;
+    }
+    BLC_ForceSafeState(ctx);
+    if (BLC_HC595_Init(ctx->driver) != HAL_OK) {
+        return BLC_DRIVER_ERROR;
+    }
+    return BLC_Init(ctx, ctx->driver, step_delay_ms);
+}
+
 bool BLC_IsIdle(const BLC_HandleTypeDef *ctx)
 {
     return (ctx != NULL) &&
