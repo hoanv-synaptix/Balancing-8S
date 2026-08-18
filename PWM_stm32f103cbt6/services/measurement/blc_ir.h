@@ -20,6 +20,7 @@
 #define BLC_IR_MIN_CURRENT_MA_MAX          10000U
 #define BLC_IR_RAW_LOW_RAIL                1U
 #define BLC_IR_RAW_HIGH_RAIL               4094U
+#define BLC_IR_RESISTANCE_IIR_DIVISOR      8U
 
 typedef enum
 {
@@ -43,6 +44,8 @@ typedef struct
 {
     bool valid;
     int32_t resistance_mohm;
+    int32_t resistance_filtered_mohm;
+    bool resistance_filter_valid;
     uint16_t vrc_loaded_raw;
     uint16_t vrc_loaded_mv;
     int32_t current_ma;

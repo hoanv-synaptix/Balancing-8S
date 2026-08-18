@@ -163,5 +163,13 @@ void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *loaded_raw,
                                            record->current_ma) / 2LL) /
                                          ((int64_t)s_config.gain_x10 *
                                           record->current_ma));
+    if (!record->resistance_filter_valid) {
+        record->resistance_filtered_mohm = record->resistance_mohm;
+        record->resistance_filter_valid = true;
+    } else {
+        record->resistance_filtered_mohm +=
+            (record->resistance_mohm - record->resistance_filtered_mohm) /
+            BLC_IR_RESISTANCE_IIR_DIVISOR;
+    }
     record->valid = true;
 }

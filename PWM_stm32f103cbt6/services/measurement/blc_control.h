@@ -134,6 +134,8 @@ typedef struct
     bool startup_ir_pending;
     bool startup_ir_scan_active;
     bool route_stop_for_startup_ir;
+    bool ir_scan_is_post_balance;
+    bool balance_cycle_had_pulse;
     bool ntc_scan_pending;
     uint32_t ntc_scan_baseline_generation;
     bool auto_scan_pending;

@@ -262,8 +262,10 @@ static void update_cache(void)
         }
         const BLC_IrRecord_t *ir = BLC_Ir_GetRecord((uint8_t)(i + 1U));
         if (ir != NULL && ir->valid) {
-            /* DWIN resistance fields are integer mOhm values (scale x1). */
-            s_ir[i] = clamp_word((int32_t)ir->resistance_mohm);
+            /* Display the 1/8 IIR result; raw resistance remains available
+             * in the record and debug log. */
+            s_ir[i] = clamp_word((int32_t)(ir->resistance_filter_valid
+                ? ir->resistance_filtered_mohm : ir->resistance_mohm));
         }
     }
     {

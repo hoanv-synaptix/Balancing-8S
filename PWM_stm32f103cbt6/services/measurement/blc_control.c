@@ -21,6 +21,20 @@ static void begin_balance_recovery(uint32_t now_ms);
 static bool thermal_safety_ready(bool log_reason);
 static bool measurement_start_conditions_ready(void);
 static bool balance_start_conditions_ready(void);
+static bool cell_scan_valid(void);
+
+static bool ir_scan_start_ready(void)
+{
+    DCDC_PowerStatus_t dcdc = {0};
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+
+    return DWIN_IsConfigApplied() && adc_is_vdda_valid() &&
+           cell_scan_valid() && route != NULL &&
+           BLC_GetOwner(route) == BLC_OWNER_NONE && BLC_IsIdle(route) &&
+           DCDC_PowerGetStatus(&dcdc) && dcdc.state == DCDC_STATE_IDLE &&
+           dcdc.mode == DCDC_MODE_CC_CV && dcdc.fault == DCDC_FAULT_NONE &&
+           !dcdc.protection_lockout;
+}
 
 static bool balance_sequence_active(void)
 {
@@ -110,10 +124,11 @@ static void ir_evaluate_and_log(uint32_t now_ms)
                     s_control.ir_flags);
     record = BLC_Ir_GetRecord(cell);
     if (record != NULL) {
-        LOGI("BLCIR", "cell=%u valid=%u r=%ldmOhm load=%umV "
+             LOGI("BLCIR", "cell=%u valid=%u r=%ld/%ldmOhm load=%umV "
              "i=%ldmA span=%umV samples=%u flags=0x%08lx\r\n",
              (unsigned)cell, record->valid ? 1U : 0U,
-             (long)record->resistance_mohm,
+              (long)record->resistance_mohm,
+              (long)record->resistance_filtered_mohm,
              (unsigned)record->vrc_loaded_mv,
              (long)record->current_ma,
              (unsigned)record->vrc_span_mv,
@@ -490,10 +505,11 @@ void BLC_Control_Init(void)
     s_control.ir_route_held = false;
     s_control.route_stop_for_scan = false;
     s_control.route_stop_for_complete = false;
-    s_control.startup_ir_pending =
-        (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO);
+    s_control.startup_ir_pending = true;
     s_control.startup_ir_scan_active = false;
     s_control.route_stop_for_startup_ir = false;
+    s_control.ir_scan_is_post_balance = false;
+    s_control.balance_cycle_had_pulse = false;
     s_control.ntc_scan_pending = false;
     s_control.ntc_scan_baseline_generation = 0U;
     s_relay_ntc_generation = BLC_Ntc_GetScanGeneration();
@@ -634,6 +650,7 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
     s_control.balance_stop_requested = false;
     s_control.balance_time_ms = balance_time_ms;
     s_control.balance_elapsed_ms = 0u;
+    s_control.balance_cycle_had_pulse = false;
     s_control.state_started_ms = HAL_GetTick();
     s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
     LOGI("BLC", "balance start target_cell=%u delta_raw=%u delta=%umV "
@@ -1248,13 +1265,13 @@ void BLC_Control_Process(uint32_t now_ms)
                         s_control.scan_auto_next_ms = now_ms +
                                                      s_control.scan_auto_interval_ms;
                     }
-                    if (s_control.startup_ir_pending &&
-                        BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO) {
-                        if (measurement_start_conditions_ready()) {
+                    if (s_control.startup_ir_pending) {
+                        if (ir_scan_start_ready()) {
                             s_control.resume_after_scan = false;
                             s_control.auto_scan_pending = false;
                             s_control.balance_active = true;
                             s_control.startup_ir_scan_active = true;
+                            s_control.ir_scan_is_post_balance = false;
                             s_control.target_index = 0U;
                             s_control.ir_measurement_started = false;
                             s_control.ir_measurement_done = false;
@@ -1417,11 +1434,14 @@ void BLC_Control_Process(uint32_t now_ms)
             enter_fault();
             break;
         }
-        /* Both the startup IR scan and the relax IR pulse use the same
-         * 100 ms ramp + 50 ms settle window before ADC capture. */
+        /* Boot and post-balance IR scans use this same CV-CC pulse.  Normal
+         * balancing does not inject an IR pulse during relax. */
         s_control.ir_pulse_started_ms = now_ms;
         s_control.balance_started_ms = now_ms;
         s_control.balance_elapsed_ms = 0u;
+        if (!s_control.startup_ir_scan_active) {
+            s_control.balance_cycle_had_pulse = true;
+        }
         s_control.state_started_ms = now_ms;
         s_control.state = s_control.startup_ir_scan_active
             ? BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE
@@ -1525,13 +1545,20 @@ void BLC_Control_Process(uint32_t now_ms)
                      (unsigned)(s_control.target_index + 1U));
             } else {
                 s_control.startup_ir_scan_active = false;
-                s_control.startup_ir_pending = false;
                 s_control.balance_active = false;
                 s_control.state = BLC_CONTROL_MEAS_IDLE;
-                if (ir_valid) {
+                if (s_control.ir_scan_is_post_balance) {
+                    s_control.ir_scan_is_post_balance = false;
+                    s_control.ir_measurement_started = false;
+                    s_control.ir_measurement_done = false;
+                    LOGI("BLCIR", "post-balance IR scan complete valid=%u\r\n",
+                         ir_valid ? 1U : 0U);
+                    schedule_next_auto_scan(now_ms);
+                } else if (ir_valid) {
+                    s_control.startup_ir_pending = false;
                     LOGI("BLCIR", "startup IR scan complete valid=1\r\n");
-                    if (g_bms.cell_voltage_diff_mv >
-                        s_control.delta_threshold_mv) {
+                    if (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO &&
+                        balance_start_conditions_ready()) {
                         if (!BLC_Control_RequestBalanceStart(0u)) {
                             schedule_next_auto_scan(now_ms);
                         }
@@ -1591,32 +1618,9 @@ void BLC_Control_Process(uint32_t now_ms)
             s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
             break;
         }
-        {
-            const uint32_t relax_elapsed_ms = now_ms -
-                s_control.balance_relax_started_ms;
-            const uint32_t ir_start_ms = s_control.balance_relax_time_ms / 2U;
-            if (!s_control.ir_measurement_started &&
-                relax_elapsed_ms >= ir_start_ms) {
-                s_control.ir_flags = BLC_IR_FLAG_NONE;
-                s_control.ir_sample_count = 0U;
-                for (uint8_t i = 0U; i < BLC_IR_SAMPLE_COUNT; ++i) {
-                    s_control.ir_loaded_raw[i] = 0U;
-                    s_control.ir_current_ma[i] = 0;
-                }
-                s_control.ir_measurement_started = true;
-                HAL_GPIO_WritePin(ANSW_IO_GPIO_Port, ANSW_IO_Pin,
-                                  GPIO_PIN_SET);
-                s_control.state_started_ms = now_ms;
-                s_control.state = BLC_CONTROL_BALANCE_IR_ANSW_HIGH;
-                LOGI("BLCIR", "relax pulse start cell=%u elapsed=%lums\r\n",
-                     (unsigned)(s_control.target_index + 1U),
-                     (unsigned long)relax_elapsed_ms);
-                break;
-            }
-            if (!s_control.ir_measurement_done ||
-                relax_elapsed_ms < s_control.balance_relax_time_ms) {
-                break;
-            }
+        if (!elapsed(now_ms, s_control.balance_relax_started_ms,
+                     s_control.balance_relax_time_ms)) {
+            break;
         }
         s_control.route_stop_for_scan = true;
         s_control.state_started_ms = now_ms;
@@ -1792,6 +1796,18 @@ void BLC_Control_Process(uint32_t now_ms)
         s_control.balance_active = false;
         s_control.balance_stop_requested = false;
         s_control.balance_elapsed_ms = 0u;
+        if (s_control.balance_cycle_had_pulse) {
+            s_control.balance_cycle_had_pulse = false;
+            s_control.ir_scan_is_post_balance = true;
+            s_control.startup_ir_scan_active = true;
+            s_control.target_index = 0U;
+            s_control.ir_measurement_started = false;
+            s_control.ir_measurement_done = false;
+            s_control.state_started_ms = now_ms;
+            s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
+            LOGI("BLCIR", "post-balance IR scan start cell=1\r\n");
+            break;
+        }
         s_control.state = BLC_CONTROL_MEAS_IDLE;
         schedule_next_auto_scan(now_ms);
         LOGI("BLC", "balance complete delta_mv=%u scans=%lu\r\n",
