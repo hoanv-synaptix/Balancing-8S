@@ -14,7 +14,7 @@
 #include <limits.h>
 #include <string.h>
 
-#define DWIN_BOOT_READ_INTERVAL_MS 100UL
+#define DWIN_BOOT_SYNC_INTERVAL_MS 100UL
 #define DWIN_DISPLAY_REFRESH_MS    1000UL
 #define DWIN_FRAME_MAX        64U
 #define DWIN_FRAME_TIMEOUT_MS 30UL
@@ -25,14 +25,14 @@ static uint32_t s_temperature_generation;
 static uint16_t s_ir[8];
 static uint16_t s_overview[4];
 static DWIN_BlcConfig_t s_config;
-static bool s_config_applied;
+static DWIN_BlcConfig_t s_pending_config;
+static bool s_runtime_config_pending;
+static bool s_config_deferred_logged;
+static bool s_boot_sync_complete;
+static uint8_t s_boot_sync_step;
+static uint32_t s_boot_sync_next_ms;
 static uint16_t s_pending_vp;
 static uint32_t s_pending_ms;
-static uint8_t s_setting_index;
-static uint8_t s_boot_reads_done;
-static uint16_t s_setting_candidate[3];
-static uint8_t s_setting_same[3];
-static uint32_t s_next_poll_ms;
 static uint32_t s_next_refresh_ms;
 static uint8_t s_frame[DWIN_FRAME_MAX];
 static uint8_t s_frame_len;
@@ -80,69 +80,56 @@ void DWIN_RequestRead(uint16_t vp)
     s_pending_ms = HAL_GetTick();
 }
 
-static uint16_t setting_vp(void)
-{
-    return s_setting_vps[s_setting_index];
-}
-
-static void apply_config(void)
+static bool try_apply_config(void)
 {
     DCDC_RuntimeConfig_t dcdc;
     const BLC_Control_t *blc = BLC_Control_GetState();
-    if (blc == NULL || blc->balance_active) return;
-    if (!BLC_Control_SetDeltaThresholdMv((uint32_t)s_config.delta_voltage_cV * 10U)) {
-        LOGW("DWIN", "delta apply deferred value=%u\r\n", (unsigned)s_config.delta_voltage_cV);
+    bool applied = true;
+    if (!s_runtime_config_pending) return true;
+    if (blc == NULL || blc->balance_active) {
+        return false;
     }
-    if (!board_ntc_set_max_temperature_x10((uint32_t)s_config.overtemperature_c * 10U)) {
-        LOGW("DWIN", "temperature apply rejected value=%u\r\n", (unsigned)s_config.overtemperature_c);
+    if (!BLC_Control_SetDeltaThresholdMv((uint32_t)s_pending_config.delta_voltage_cV * 10U)) {
+        applied = false;
     }
-    if (DCDC_PowerGetConfig(&dcdc)) {
-        dcdc.current_max_ma = (int32_t)s_config.balance_current_cA * 10;
+    if (!board_ntc_set_max_temperature_x10(
+            (uint32_t)s_pending_config.overtemperature_c * 10U)) {
+        applied = false;
+    }
+    if (!DCDC_PowerGetConfig(&dcdc)) {
+        applied = false;
+    } else {
+        dcdc.current_max_ma = (int32_t)s_pending_config.balance_current_cA * 10;
         dcdc.current_setpoint_ma = dcdc.current_max_ma;
         if (!DCDC_PowerSetConfig(&dcdc)) {
-            LOGW("DWIN", "current apply deferred value=%umA\r\n",
-                 (unsigned)dcdc.current_max_ma);
+            applied = false;
         }
     }
+    if (applied) {
+        s_runtime_config_pending = false;
+        s_config_deferred_logged = false;
+        LOGI("DWIN", "config applied delta=%u current=%u temp=%u\r\n",
+             (unsigned)s_pending_config.delta_voltage_cV,
+             (unsigned)s_pending_config.balance_current_cA,
+             (unsigned)s_pending_config.overtemperature_c);
+    } else {
+        if (!s_config_deferred_logged) {
+            LOGI("DWIN", "config apply deferred: system busy\r\n");
+            s_config_deferred_logged = true;
+        }
+    }
+    return applied;
 }
 
-static void accept_setting(uint16_t vp, uint16_t value)
+static bool config_value_valid(const DWIN_BlcConfig_t *config)
 {
-    uint8_t index = 0U;
-    while (index < 3U && s_setting_vps[index] != vp) ++index;
-    if (index >= 3U) return;
-    if (value == s_setting_candidate[index]) {
-        if (s_setting_same[index] < 3U) ++s_setting_same[index];
-    } else {
-        s_setting_candidate[index] = value;
-        s_setting_same[index] = 1U;
-    }
-    if (s_setting_same[index] < 3U) return;
-    DWIN_BlcConfig_t next = s_config;
-    if (vp == 0x1029U) next.delta_voltage_cV = value;
-    else if (vp == 0x1030U) next.balance_current_cA = value;
-    else next.overtemperature_c = value;
-    const bool range_ok =
-        next.delta_voltage_cV >= DWIN_CONFIG_DELTA_MIN_CV &&
-        next.delta_voltage_cV <= DWIN_CONFIG_DELTA_MAX_CV &&
-        next.balance_current_cA >= DWIN_CONFIG_CURRENT_MIN_CA &&
-        next.balance_current_cA <= DWIN_CONFIG_CURRENT_MAX_CA &&
-        next.overtemperature_c >= DWIN_CONFIG_TEMP_MIN_C &&
-        next.overtemperature_c <= DWIN_CONFIG_TEMP_MAX_C;
-    if (!range_ok) {
-        LOGW("DWIN", "setting invalid vp=0x%04x value=%u\r\n", vp, value);
-        return;
-    }
-    if (next.delta_voltage_cV != s_config.delta_voltage_cV ||
-        next.balance_current_cA != s_config.balance_current_cA ||
-        next.overtemperature_c != s_config.overtemperature_c) {
-        s_config = next;
-        if (DWIN_ConfigSave(&s_config)) {
-            apply_config();
-        } else {
-            LOGW("DWIN", "setting save failed vp=0x%04x\r\n", vp);
-        }
-    }
+    return config != NULL &&
+           config->delta_voltage_cV >= DWIN_CONFIG_DELTA_MIN_CV &&
+           config->delta_voltage_cV <= DWIN_CONFIG_DELTA_MAX_CV &&
+           config->balance_current_cA >= DWIN_CONFIG_CURRENT_MIN_CA &&
+           config->balance_current_cA <= DWIN_CONFIG_CURRENT_MAX_CA &&
+           config->overtemperature_c >= DWIN_CONFIG_TEMP_MIN_C &&
+           config->overtemperature_c <= DWIN_CONFIG_TEMP_MAX_C;
 }
 
 static void apply_event_setting(uint16_t vp, uint16_t value)
@@ -153,12 +140,7 @@ static void apply_event_setting(uint16_t vp, uint16_t value)
     else if (vp == 0x1031U) next.overtemperature_c = value;
     else return;
 
-    if (next.delta_voltage_cV < DWIN_CONFIG_DELTA_MIN_CV ||
-        next.delta_voltage_cV > DWIN_CONFIG_DELTA_MAX_CV ||
-        next.balance_current_cA < DWIN_CONFIG_CURRENT_MIN_CA ||
-        next.balance_current_cA > DWIN_CONFIG_CURRENT_MAX_CA ||
-        next.overtemperature_c < DWIN_CONFIG_TEMP_MIN_C ||
-        next.overtemperature_c > DWIN_CONFIG_TEMP_MAX_C) {
+    if (!config_value_valid(&next)) {
         LOGW("DWIN", "setting invalid vp=0x%04x value=%u\r\n",
              (unsigned)vp, (unsigned)value);
         return;
@@ -167,12 +149,43 @@ static void apply_event_setting(uint16_t vp, uint16_t value)
         next.balance_current_cA == s_config.balance_current_cA &&
         next.overtemperature_c == s_config.overtemperature_c) return;
 
-    s_config = next;
-    if (DWIN_ConfigSave(&s_config)) {
-        apply_config();
+    if (DWIN_ConfigSave(&next)) {
+        s_config = next;
+        s_pending_config = next;
+        s_runtime_config_pending = true;
+        s_config_deferred_logged = false;
+        LOGI("DWIN", "runtime setting changed vp=0x%04x value=%u\r\n",
+             (unsigned)vp, (unsigned)value);
+        (void)try_apply_config();
     } else {
         LOGW("DWIN", "setting save failed vp=0x%04x\r\n", (unsigned)vp);
     }
+}
+
+static void boot_sync_process(uint32_t now_ms)
+{
+    uint16_t value;
+    uint16_t vp;
+
+    if (s_boot_sync_complete ||
+        (int32_t)(now_ms - s_boot_sync_next_ms) < 0) {
+        return;
+    }
+    if (s_boot_sync_step >= 3U) {
+        s_boot_sync_complete = true;
+        LOGI("DWIN", "boot sync complete\r\n");
+        return;
+    }
+
+    vp = s_setting_vps[s_boot_sync_step];
+    if (vp == 0x1029U) value = s_config.delta_voltage_cV;
+    else if (vp == 0x1030U) value = s_config.balance_current_cA;
+    else value = s_config.overtemperature_c;
+    DWIN_WriteWords(vp, &value, 1U);
+    LOGI("DWIN", "boot sync write vp=0x%04x value=%u\r\n",
+         (unsigned)vp, (unsigned)value);
+    ++s_boot_sync_step;
+    s_boot_sync_next_ms = now_ms + DWIN_BOOT_SYNC_INTERVAL_MS;
 }
 
 static void handle_frame(const uint8_t *frame, uint8_t length)
@@ -189,11 +202,8 @@ static void handle_frame(const uint8_t *frame, uint8_t length)
         if (vp == s_pending_vp && words >= 1U) {
             LOGI("DWIN", "RX read vp=0x%04x value=%u words=%u\r\n",
                  (unsigned)vp, (unsigned)be16(&frame[7]), (unsigned)words);
-            accept_setting(vp, be16(&frame[7]));
-        s_pending_vp = 0U;
-        s_setting_index = (uint8_t)((s_setting_index + 1U) % 3U);
-            if (s_boot_reads_done < 3U) ++s_boot_reads_done;
-        } else if (s_pending_vp == 0U && words >= 1U) {
+            s_pending_vp = 0U;
+        } else if (s_boot_sync_complete && words >= 1U) {
             LOGI("DWIN", "RX change vp=0x%04x value=%u\r\n",
                  (unsigned)vp, (unsigned)be16(&frame[7]));
             apply_event_setting(vp, be16(&frame[7]));
@@ -201,6 +211,7 @@ static void handle_frame(const uint8_t *frame, uint8_t length)
     } else if (frame[3] == 0x82U) {
         const uint8_t words = (uint8_t)((payload_len - 3U) / 2U);
         if (words == 0U || (uint16_t)(6U + 2U * words) > length) return;
+        if (!s_boot_sync_complete) return;
         LOGI("DWIN", "RX change vp=0x%04x value=%u\r\n",
              (unsigned)vp, (unsigned)be16(&frame[6]));
         apply_event_setting(vp, be16(&frame[6]));
@@ -294,24 +305,27 @@ void DWIN_Init(void)
         DWIN_ConfigDefaults(&s_config);
         (void)DWIN_ConfigSave(&s_config);
     }
-    s_config_applied = false;
+    s_pending_config = s_config;
+    s_runtime_config_pending = true;
+    s_config_deferred_logged = false;
+    s_boot_sync_complete = false;
+    s_boot_sync_step = 0U;
+    s_boot_sync_next_ms = HAL_GetTick() + DWIN_BOOT_SYNC_INTERVAL_MS;
     s_pending_vp = 0U;
-    s_setting_index = 0U;
-    s_boot_reads_done = 0U;
-    memset(s_setting_candidate, 0, sizeof(s_setting_candidate));
-    memset(s_setting_same, 0, sizeof(s_setting_same));
     s_next_refresh_ms = HAL_GetTick();
-    s_next_poll_ms = HAL_GetTick() + DWIN_BOOT_READ_INTERVAL_MS;
+    LOGI("DWIN", "config loaded from flash delta=%u current=%u temp=%u\r\n",
+         (unsigned)s_config.delta_voltage_cV,
+         (unsigned)s_config.balance_current_cA,
+         (unsigned)s_config.overtemperature_c);
 }
 
 void DWIN_Process(uint32_t now_ms)
 {
     receive_process(now_ms);
-    if (!s_config_applied && BLC_Control_GetState() != NULL &&
-        !BLC_Control_GetState()->balance_active) {
-        apply_config();
-        s_config_applied = true;
+    if (BLC_Control_GetState() != NULL && !try_apply_config()) {
+        /* Keep the pending configuration until the next safe point. */
     }
+    boot_sync_process(now_ms);
     if (s_pending_vp != 0U && (uint32_t)(now_ms - s_pending_ms) > 100U) s_pending_vp = 0U;
     update_cache();
     if ((int32_t)(now_ms - s_next_refresh_ms) >= 0) {
@@ -320,10 +334,5 @@ void DWIN_Process(uint32_t now_ms)
         DWIN_WriteWords(0x1012U, s_temperature, 8U);
         DWIN_WriteWords(0x1021U, s_ir, 8U);
         s_next_refresh_ms = now_ms + DWIN_DISPLAY_REFRESH_MS;
-    }
-    if (s_boot_reads_done < 3U && s_pending_vp == 0U &&
-        (int32_t)(now_ms - s_next_poll_ms) >= 0) {
-        DWIN_RequestRead(setting_vp());
-        s_next_poll_ms = now_ms + DWIN_BOOT_READ_INTERVAL_MS;
     }
 }
