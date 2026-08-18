@@ -16,6 +16,7 @@ static BLC_NtcState_t s_state;
 static uint8_t s_cell;
 static uint32_t s_deadline_ms;
 static bool s_full_scan;
+static uint32_t s_scan_generation;
 
 static bool due(uint32_t now_ms, uint32_t deadline_ms)
 {
@@ -71,6 +72,7 @@ void BLC_Ntc_Init(void)
     s_config = (BLC_NtcConfig_t){ BLC_NTC_R25_DEFAULT_OHM, BLC_NTC_BETA_DEFAULT, true };
     for (uint8_t i = 0U; i < BLC_NTC_CELL_COUNT; ++i) s_records[i] = (BLC_NtcRecord_t){0};
     s_state = BLC_NTC_IDLE; s_cell = 1U; s_deadline_ms = HAL_GetTick(); s_full_scan = false;
+    s_scan_generation = 0U;
     mux_disable();
 }
 
@@ -83,6 +85,7 @@ bool BLC_Ntc_SetConfig(uint32_t r25_ohm, uint32_t beta)
 }
 
 const BLC_NtcConfig_t *BLC_Ntc_GetConfig(void) { return &s_config; }
+uint32_t BLC_Ntc_GetScanGeneration(void) { return s_scan_generation; }
 const BLC_NtcRecord_t *BLC_Ntc_GetRecord(uint8_t cell)
 {
     return (cell >= 1U && cell <= BLC_NTC_CELL_COUNT) ? &s_records[cell - 1U] : NULL;
@@ -140,6 +143,10 @@ void BLC_Ntc_Process(uint32_t now_ms, bool injected_available)
     }
 #endif
     ++s_cell;
-    if (s_cell > BLC_NTC_CELL_COUNT) { s_cell = 1U; s_full_scan = false; }
+    if (s_cell > BLC_NTC_CELL_COUNT) {
+        s_cell = 1U;
+        s_full_scan = false;
+        ++s_scan_generation;
+    }
     s_deadline_ms = now_ms + (s_full_scan ? 0U : BLC_NTC_BACKGROUND_INTERVAL_MS); s_state = BLC_NTC_IDLE;
 }

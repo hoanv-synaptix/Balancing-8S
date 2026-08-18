@@ -49,6 +49,7 @@ bool BLC_Ntc_RequestFullScan(void);
 bool BLC_Ntc_SetConfig(uint32_t r25_ohm, uint32_t beta);
 const BLC_NtcConfig_t *BLC_Ntc_GetConfig(void);
 const BLC_NtcRecord_t *BLC_Ntc_GetRecord(uint8_t cell);
+uint32_t BLC_Ntc_GetScanGeneration(void);
 void BLC_Ntc_Evaluate(uint8_t cell, const uint16_t raw_samples[BLC_NTC_SAMPLE_COUNT],
                       uint32_t timestamp_ms, uint32_t flags);
 

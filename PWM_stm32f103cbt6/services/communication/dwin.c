@@ -21,6 +21,7 @@
 
 static uint16_t s_voltage[8];
 static uint16_t s_temperature[8];
+static uint32_t s_temperature_generation;
 static uint16_t s_ir[8];
 static uint16_t s_overview[4];
 static DWIN_BlcConfig_t s_config;
@@ -238,30 +239,41 @@ static void update_cache(void)
     const BLC_Control_t *blc = BLC_Control_GetState();
     DCDC_PowerStatus_t dcdc = {0};
     DCDC_CurrentSample_t current = {0};
-    int16_t max_temperature_x10 = INT16_MIN;
-    bool temperature_valid = false;
     if (blc == NULL) return;
     for (uint8_t i = 0U; i < 8U; ++i) {
         if ((blc->cell_valid_mask & (uint8_t)(1U << i)) != 0U) {
             s_voltage[i] = clamp_word((int32_t)g_bms.cell_voltage_mv[i] / 10);
         }
-        const BLC_NtcRecord_t *ntc = BLC_Ntc_GetRecord((uint8_t)(i + 1U));
-        if (ntc != NULL && ntc->valid) {
-            /* DWIN numeric fields are unsigned: do not expose negative sentinel values. */
-            s_temperature[i] = clamp_word(ntc->temperature_x10);
-            if (!temperature_valid || ntc->temperature_x10 > max_temperature_x10) {
-                max_temperature_x10 = ntc->temperature_x10;
-            }
-            temperature_valid = true;
-        }
         const BLC_IrRecord_t *ir = BLC_Ir_GetRecord((uint8_t)(i + 1U));
         if (ir != NULL && ir->valid) s_ir[i] = clamp_word((int32_t)ir->resistance_mohm * 10);
+    }
+    {
+        const uint32_t generation = BLC_Ntc_GetScanGeneration();
+        if (generation != s_temperature_generation) {
+            int16_t max_temperature_x10 = INT16_MIN;
+            bool temperature_valid = false;
+            for (uint8_t i = 0U; i < 8U; ++i) {
+                const BLC_NtcRecord_t *ntc =
+                    BLC_Ntc_GetRecord((uint8_t)(i + 1U));
+                if (ntc == NULL || !ntc->valid) continue;
+                /* Commit all eight values to the DWIN cache at once. */
+                s_temperature[i] = clamp_word(ntc->temperature_x10);
+                if (!temperature_valid ||
+                    ntc->temperature_x10 > max_temperature_x10) {
+                    max_temperature_x10 = ntc->temperature_x10;
+                }
+                temperature_valid = true;
+            }
+            if (temperature_valid) {
+                s_overview[3] = clamp_word(max_temperature_x10);
+            }
+            s_temperature_generation = generation;
+        }
     }
     if (blc->cell_valid_mask == 0xFFU) {
         s_overview[0] = clamp_word((int32_t)g_bms.cell_voltage_diff_mv / 10);
         s_overview[2] = clamp_word((int32_t)g_bms.cell_voltage_max_mv / 10);
     }
-    if (temperature_valid) s_overview[3] = clamp_word(max_temperature_x10);
     if (blc->balance_active && DCDC_PowerGetStatus(&dcdc) &&
         dcdc.state != DCDC_STATE_IDLE && dcdc_current_get_sample(&current) && current.valid) {
         s_overview[1] = clamp_word(current.current_ma / 10);
@@ -274,6 +286,7 @@ void DWIN_Init(void)
 {
     memset(s_voltage, 0, sizeof(s_voltage));
     memset(s_temperature, 0, sizeof(s_temperature));
+    s_temperature_generation = 0U;
     memset(s_ir, 0, sizeof(s_ir));
     memset(s_overview, 0, sizeof(s_overview));
     DWIN_ConfigDefaults(&s_config);
