@@ -163,6 +163,17 @@ static bool cell_scan_valid(void)
     return s_control.cell_valid_mask == full_cell_mask();
 }
 
+static bool startup_ir_scan_valid(void)
+{
+    for (uint8_t cell = 1U; cell <= BLC_CONTROL_CELL_COUNT; ++cell) {
+        const BLC_IrRecord_t *record = BLC_Ir_GetRecord(cell);
+        if (record == NULL || !record->valid) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void enter_fault(void)
 {
     if (balance_sequence_active()) {
@@ -266,6 +277,13 @@ void BLC_Control_Init(void)
     s_control.balance_stop_requested = false;
     s_control.ir_measurement_started = false;
     s_control.ir_measurement_done = false;
+    s_control.ir_route_held = false;
+    s_control.route_stop_for_scan = false;
+    s_control.route_stop_for_complete = false;
+    s_control.startup_ir_pending =
+        (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO);
+    s_control.startup_ir_scan_active = false;
+    s_control.route_stop_for_startup_ir = false;
     s_control.cell_valid_mask = 0u;
     s_control.min_raw = 0u;
     s_control.max_raw = 0u;
@@ -383,6 +401,7 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
         s_control.balance_active || s_control.scan_auto ||
         s_control.measurement_auto ||
         !cell_scan_valid() ||
+        !startup_ir_scan_valid() ||
         !DCDC_PowerGetStatus(&dcdc_status) ||
         dcdc_status.state != DCDC_STATE_IDLE ||
         dcdc_status.mode != DCDC_MODE_CC_CV ||
@@ -1005,7 +1024,18 @@ void BLC_Control_Process(uint32_t now_ms)
                         s_control.scan_auto_next_ms = now_ms +
                                                      s_control.scan_auto_interval_ms;
                     }
-                    if (s_control.balance_active) {
+                    if (s_control.startup_ir_pending &&
+                        BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO) {
+                        s_control.resume_after_scan = false;
+                        s_control.auto_scan_pending = false;
+                        s_control.balance_active = true;
+                        s_control.startup_ir_scan_active = true;
+                        s_control.target_index = 0U;
+                        s_control.ir_measurement_started = false;
+                        s_control.ir_measurement_done = false;
+                        s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
+                        LOGI("BLCIR", "startup IR scan start cell=1\r\n");
+                    } else if (s_control.balance_active) {
                         if (s_control.balance_stop_requested ||
                             s_control.max_raw <= BLC_EMPTY_PACK_MAX_RAW ||
                             g_bms.cell_voltage_diff_mv <=
@@ -1155,8 +1185,12 @@ void BLC_Control_Process(uint32_t now_ms)
         s_control.balance_started_ms = now_ms;
         s_control.balance_elapsed_ms = 0u;
         s_control.state_started_ms = now_ms;
-        s_control.state = BLC_CONTROL_BALANCE_RUN;
-        LOGI("BLC", "balance PWM start cell=%u\r\n",
+        s_control.state = s_control.startup_ir_scan_active
+            ? BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE
+            : BLC_CONTROL_BALANCE_RUN;
+        LOGI("BLC", "%s start cell=%u\r\n",
+             s_control.startup_ir_scan_active ? "startup IR DCDC" :
+                                                 "balance PWM",
              (unsigned)(s_control.target_index + 1u));
         break;
 
@@ -1215,7 +1249,15 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         BLC_V4_PulseStop();
-        s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
+        /* Keep the selected balancing route active while DCDC is off.  The
+         * IR pulse reuses this route; tearing it down here leaves PB1/VRC
+         * disconnected even though the DCDC current feedback can still show
+         * a residual current. */
+        s_control.ir_route_held = true;
+        s_control.balance_relax_started_ms = now_ms;
+        s_control.ir_measurement_started = false;
+        s_control.ir_measurement_done = false;
+        s_control.state = BLC_CONTROL_BALANCE_RELAX;
         s_control.state_started_ms = now_ms;
         break;
 
@@ -1231,15 +1273,72 @@ void BLC_Control_Process(uint32_t now_ms)
                 break;
             }
         }
-        s_control.state_started_ms = now_ms;
-        s_control.balance_relax_started_ms = now_ms;
-        s_control.ir_measurement_started = false;
-        s_control.ir_measurement_done = false;
-        s_control.state = BLC_CONTROL_BALANCE_RELAX;
+        if (s_control.route_stop_for_startup_ir) {
+            const bool ir_valid = startup_ir_scan_valid();
+            s_control.route_stop_for_startup_ir = false;
+            s_control.ir_route_held = false;
+            if ((s_control.target_index + 1U) < BLC_CONTROL_CELL_COUNT) {
+                ++s_control.target_index;
+                s_control.ir_measurement_started = false;
+                s_control.ir_measurement_done = false;
+                s_control.state_started_ms = now_ms;
+                s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
+                LOGI("BLCIR", "startup IR next cell=%u\r\n",
+                     (unsigned)(s_control.target_index + 1U));
+            } else {
+                s_control.startup_ir_scan_active = false;
+                s_control.startup_ir_pending = false;
+                s_control.balance_active = false;
+                s_control.state = BLC_CONTROL_MEAS_IDLE;
+                if (ir_valid) {
+                    LOGI("BLCIR", "startup IR scan complete valid=1\r\n");
+                    if (g_bms.cell_voltage_diff_mv >
+                        s_control.delta_threshold_mv) {
+                        if (!BLC_Control_RequestBalanceStart(0u)) {
+                            schedule_next_auto_scan(now_ms);
+                        }
+                    } else {
+                        schedule_next_auto_scan(now_ms);
+                    }
+                } else {
+                    LOGW("BLCIR", "startup IR scan incomplete; retry after Vcell scan\r\n");
+                    s_control.startup_ir_pending = true;
+                    schedule_next_auto_scan(now_ms);
+                }
+            }
+        } else if (s_control.route_stop_for_scan) {
+            s_control.route_stop_for_scan = false;
+            s_control.ir_route_held = false;
+            s_control.cell_valid_mask = 0u;
+            s_control.scan_active = true;
+            s_control.measurement_channel = 1u;
+            s_control.pending_measurement_channel = 0u;
+            s_control.state_started_ms = now_ms;
+            s_control.state = BLC_CONTROL_MEAS_SELECT;
+            LOGI("BLC", "balance relax complete; rescan start\r\n");
+        } else if (s_control.route_stop_for_complete) {
+            s_control.route_stop_for_complete = false;
+            s_control.ir_route_held = false;
+            s_control.balance_active = false;
+            s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+        } else {
+            s_control.state_started_ms = now_ms;
+            s_control.balance_relax_started_ms = now_ms;
+            s_control.ir_measurement_started = false;
+            s_control.ir_measurement_done = false;
+            s_control.state = BLC_CONTROL_BALANCE_RELAX;
+        }
         break;
 
     case BLC_CONTROL_BALANCE_RELAX:
-        if (!BLC_IsIdle(route) || BLC_GetOwner(route) != BLC_OWNER_NONE) {
+        if (s_control.ir_route_held) {
+            if (service_faulted() ||
+                BLC_GetOwner(route) != BLC_OWNER_BALANCING ||
+                (BLC_GetLogicalOutput(route) & BLC_BIT_EN) == 0u) {
+                enter_fault();
+                break;
+            }
+        } else if (!BLC_IsIdle(route) || BLC_GetOwner(route) != BLC_OWNER_NONE) {
             if (elapsed(now_ms, s_control.state_started_ms,
                         DCDC_STOP_TIMEOUT_MS)) {
                 enter_fault();
@@ -1248,8 +1347,9 @@ void BLC_Control_Process(uint32_t now_ms)
         }
         if (s_control.balance_stop_requested) {
             BLC_V4_Abort(BLC_V4_FLAG_ROUTE_FAULT);
-            s_control.balance_active = false;
-            s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+            s_control.route_stop_for_complete = true;
+            s_control.state_started_ms = now_ms;
+            s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
             break;
         }
         {
@@ -1279,13 +1379,9 @@ void BLC_Control_Process(uint32_t now_ms)
                 break;
             }
         }
-        s_control.cell_valid_mask = 0u;
-        s_control.scan_active = true;
-        s_control.measurement_channel = 1u;
-        s_control.pending_measurement_channel = 0u;
+        s_control.route_stop_for_scan = true;
         s_control.state_started_ms = now_ms;
-        s_control.state = BLC_CONTROL_MEAS_SELECT;
-        LOGI("BLC", "balance relax complete; rescan start\r\n");
+        s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
         break;
 
     case BLC_CONTROL_BALANCE_IR_ANSW_HIGH:
@@ -1398,6 +1494,13 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         s_control.ir_measurement_done = true;
+        if (s_control.startup_ir_scan_active) {
+            BLC_V4_PulseStop();
+            s_control.route_stop_for_startup_ir = true;
+            s_control.state_started_ms = now_ms;
+            s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
+            break;
+        }
         s_control.state_started_ms = now_ms;
         s_control.state = BLC_CONTROL_BALANCE_RELAX;
         break;

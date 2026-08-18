@@ -16,8 +16,8 @@
 #define BLC_MEASUREMENT_TIMEOUT_MS   500UL
 #define BLC_BALANCE_TIME_MIN_MS      10UL
 #define BLC_BALANCE_TIME_MAX_MS      6000000UL
-#define BLC_BALANCE_DEFAULT_TIME_MS  1000UL
-#define BLC_BALANCE_RELAX_TIME_MS    1000UL
+#define BLC_BALANCE_DEFAULT_TIME_MS  30000UL
+#define BLC_BALANCE_RELAX_TIME_MS    10000UL
 #define BLC_BALANCE_RELAX_TIME_MIN_MS 10UL
 #define BLC_BALANCE_RELAX_TIME_MAX_MS 60000UL
 #define BLC_BALANCE_EN_TO_PWM_DELAY_MS 100UL
@@ -52,7 +52,7 @@
 #define BLC_OPERATION_MODE_AUTO      1U
 
 #ifndef BLC_OPERATION_MODE
-#define BLC_OPERATION_MODE            BLC_OPERATION_MODE_MANUAL
+#define BLC_OPERATION_MODE            BLC_OPERATION_MODE_AUTO
 #endif
 
 #if (BLC_OPERATION_MODE != BLC_OPERATION_MODE_MANUAL) && \
@@ -129,6 +129,12 @@ typedef struct
     bool balance_stop_requested;
     bool ir_measurement_started;
     bool ir_measurement_done;
+    bool ir_route_held;
+    bool route_stop_for_scan;
+    bool route_stop_for_complete;
+    bool startup_ir_pending;
+    bool startup_ir_scan_active;
+    bool route_stop_for_startup_ir;
     bool auto_scan_pending;
     bool resume_after_scan;
     bool recovery_cycle_cooldown;
