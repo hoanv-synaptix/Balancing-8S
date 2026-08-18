@@ -17,7 +17,7 @@
 #define BLC_BALANCE_TIME_MIN_MS      10UL
 #define BLC_BALANCE_TIME_MAX_MS      6000000UL
 #define BLC_BALANCE_DEFAULT_TIME_MS  30000UL
-#define BLC_BALANCE_RELAX_TIME_MS    10000UL
+#define BLC_BALANCE_RELAX_TIME_MS    3000UL
 #define BLC_BALANCE_RELAX_TIME_MIN_MS 10UL
 #define BLC_BALANCE_RELAX_TIME_MAX_MS 60000UL
 #define BLC_BALANCE_EN_TO_PWM_DELAY_MS 100UL
@@ -25,7 +25,6 @@
 #define BLC_BALANCE_CYCLE_COOLDOWN_MS    30000UL
 #define BLC_BALANCE_MAX_RECOVERY_RETRIES 5U
 #define BLC_AUTO_START_DELAY_MS          2000UL
-#define BLC_AUTO_SCAN_INTERVAL_MS        1000UL
 #define BLC_SCAN_AUTO_MIN_INTERVAL_MS 1000UL
 #define BLC_SCAN_AUTO_MAX_INTERVAL_MS 60000UL
 #define BLC_ADC_MAX_COUNT            DCDC_ADC_RESOLUTION_COUNTS
@@ -135,6 +134,8 @@ typedef struct
     bool startup_ir_pending;
     bool startup_ir_scan_active;
     bool route_stop_for_startup_ir;
+    bool ntc_scan_pending;
+    uint32_t ntc_scan_baseline_generation;
     bool auto_scan_pending;
     bool resume_after_scan;
     bool recovery_cycle_cooldown;

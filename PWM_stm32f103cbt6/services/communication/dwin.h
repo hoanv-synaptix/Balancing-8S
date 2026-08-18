@@ -8,5 +8,6 @@ void DWIN_Init(void);
 void DWIN_Process(uint32_t now_ms);
 void DWIN_WriteWords(uint16_t vp, const uint16_t *data, uint8_t count);
 void DWIN_RequestRead(uint16_t vp);
+bool DWIN_IsConfigApplied(void);
 
 #endif

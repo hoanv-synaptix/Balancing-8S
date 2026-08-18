@@ -2,6 +2,8 @@
 
 #include "adc.h"
 #include "blc_service.h"
+#include "board_ntc.h"
+#include "dwin.h"
 #include "logger.h"
 #include "main.h"
 #include "dcdc_power.h"
@@ -13,6 +15,10 @@
 static BLC_Control_t s_control;
 static void enter_fault(void);
 static bool request_measurement_cell(uint8_t channel, bool allow_auto);
+static void begin_balance_recovery(uint32_t now_ms);
+static bool thermal_safety_ready(bool log_reason);
+static bool measurement_start_conditions_ready(void);
+static bool balance_start_conditions_ready(void);
 
 static bool balance_sequence_active(void)
 {
@@ -24,7 +30,7 @@ static bool balance_sequence_active(void)
 static void schedule_next_auto_scan(uint32_t now_ms)
 {
 #if BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO
-    s_control.auto_next_scan_ms = now_ms + BLC_AUTO_SCAN_INTERVAL_MS;
+    s_control.auto_next_scan_ms = now_ms + s_control.balance_relax_time_ms;
 #else
     (void)now_ms;
 #endif
@@ -163,6 +169,12 @@ static bool cell_scan_valid(void)
     return s_control.cell_valid_mask == full_cell_mask();
 }
 
+static bool balance_power_sequence_active(void)
+{
+    return s_control.state >= BLC_CONTROL_BALANCE_ROUTE_START &&
+           s_control.state <= BLC_CONTROL_BALANCE_RECOVERY;
+}
+
 static bool startup_ir_scan_valid(void)
 {
     for (uint8_t cell = 1U; cell <= BLC_CONTROL_CELL_COUNT; ++cell) {
@@ -170,6 +182,149 @@ static bool startup_ir_scan_valid(void)
         if (record == NULL || !record->valid) {
             return false;
         }
+    }
+    return true;
+}
+
+static void request_ntc_full_scan(void)
+{
+    s_control.ntc_scan_baseline_generation = BLC_Ntc_GetScanGeneration();
+    s_control.ntc_scan_pending = true;
+    if (BLC_Ntc_RequestFullScan()) {
+        LOGI("BLCNTC", "full scan requested generation=%lu\r\n",
+             (unsigned long)s_control.ntc_scan_baseline_generation);
+    }
+}
+
+static bool cell_ntc_scan_ready(void)
+{
+    const uint32_t generation = BLC_Ntc_GetScanGeneration();
+    if (s_control.ntc_scan_pending &&
+        generation <= s_control.ntc_scan_baseline_generation) {
+        return false;
+    }
+    for (uint8_t cell = 1U; cell <= BLC_CONTROL_CELL_COUNT; ++cell) {
+        const BLC_NtcRecord_t *record = BLC_Ntc_GetRecord(cell);
+        if (record == NULL || !record->valid) {
+            if (s_control.ntc_scan_pending &&
+                generation > s_control.ntc_scan_baseline_generation) {
+                (void)BLC_Ntc_RequestFullScan();
+            }
+            return false;
+        }
+    }
+    if (s_control.ntc_scan_pending) {
+        s_control.ntc_scan_pending = false;
+        LOGI("BLCNTC", "full scan valid generation=%lu\r\n",
+             (unsigned long)generation);
+    }
+    return true;
+}
+
+static bool thermal_safety_ready(bool log_reason)
+{
+    board_ntc_status_t board = {0};
+    if (!board_ntc_get_status(&board) || !board.valid) {
+        if (log_reason) LOGW("BLC", "auto start blocked reason=board_ntc_invalid\r\n");
+        return false;
+    }
+    if (board.protection_tripped || board.flags != BOARD_NTC_FLAG_NONE) {
+        if (log_reason) LOGW("BLC", "auto start blocked reason=board_ntc_fault flags=0x%08lx\r\n",
+                              (unsigned long)board.flags);
+        return false;
+    }
+    if (board.temperature_x10 >= board.max_temperature_x10) {
+        if (log_reason) LOGW("BLC", "auto start blocked reason=board_overtemp temp=%ld.%ld limit=%ld.%ld\r\n",
+                              (long)(board.temperature_x10 / 10),
+                              (long)(board.temperature_x10 < 0 ?
+                                  -(board.temperature_x10 % 10) :
+                                  board.temperature_x10 % 10),
+                              (long)(board.max_temperature_x10 / 10),
+                              (long)(board.max_temperature_x10 % 10));
+        return false;
+    }
+    if (!cell_ntc_scan_ready()) {
+        if (log_reason) LOGW("BLC", "auto start blocked reason=ntc_scan_pending_or_invalid\r\n");
+        return false;
+    }
+    for (uint8_t cell = 1U; cell <= BLC_CONTROL_CELL_COUNT; ++cell) {
+        const BLC_NtcRecord_t *record = BLC_Ntc_GetRecord(cell);
+        const uint32_t physical_flags =
+            BLC_NTC_FLAG_ADC_ERROR |
+            BLC_NTC_FLAG_RAW_LOW_SHORT |
+            BLC_NTC_FLAG_RAW_HIGH_OPEN;
+        if ((record->flags & physical_flags) != 0U) {
+            if (log_reason) LOGW("BLC", "auto start blocked reason=ntc_fault cell=%u flags=0x%08lx\r\n",
+                                  (unsigned)cell, (unsigned long)record->flags);
+            return false;
+        }
+        if (record->temperature_x10 >= board.max_temperature_x10) {
+            if (log_reason) LOGW("BLC", "auto start blocked reason=cell_overtemp cell=%u temp=%ld.%ld limit=%ld.%ld\r\n",
+                                  (unsigned)cell,
+                                  (long)(record->temperature_x10 / 10),
+                                  (long)(record->temperature_x10 < 0 ?
+                                      -(record->temperature_x10 % 10) :
+                                      record->temperature_x10 % 10),
+                                  (long)(board.max_temperature_x10 / 10),
+                                  (long)(board.max_temperature_x10 % 10));
+            return false;
+        }
+    }
+    return true;
+}
+
+static bool measurement_start_conditions_ready(void)
+{
+    if (!adc_is_vdda_valid()) {
+        LOGW("BLC", "auto start blocked reason=vdda_invalid\r\n");
+        return false;
+    }
+    if (!cell_scan_valid()) {
+        LOGW("BLC", "auto start blocked reason=vcell_invalid mask=0x%02x\r\n",
+             (unsigned)s_control.cell_valid_mask);
+        return false;
+    }
+    if (!thermal_safety_ready(true)) return false;
+    if (s_control.max_raw <= BLC_EMPTY_PACK_MAX_RAW) {
+        LOGW("BLC", "auto start blocked reason=pack_empty raw=%u\r\n",
+             (unsigned)s_control.max_raw);
+        return false;
+    }
+    return true;
+}
+
+static bool balance_start_conditions_ready(void)
+{
+    DCDC_PowerStatus_t dcdc = {0};
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+    if (!measurement_start_conditions_ready()) return false;
+    if (!startup_ir_scan_valid()) {
+        LOGW("BLC", "auto start blocked reason=ir_invalid\r\n");
+        return false;
+    }
+    if (!DWIN_IsConfigApplied()) {
+        LOGW("BLC", "auto start blocked reason=config_pending\r\n");
+        return false;
+    }
+    if (route == NULL || BLC_GetOwner(route) != BLC_OWNER_NONE ||
+        !BLC_IsIdle(route)) {
+        LOGW("BLC", "auto start blocked reason=route_busy\r\n");
+        return false;
+    }
+    if (!DCDC_PowerGetStatus(&dcdc) || dcdc.state != DCDC_STATE_IDLE ||
+        dcdc.mode != DCDC_MODE_CC_CV || dcdc.fault != DCDC_FAULT_NONE ||
+        dcdc.last_protection_fault != DCDC_FAULT_NONE ||
+        dcdc.protection_lockout) {
+        LOGW("BLC", "auto start blocked reason=dcdc_not_ready state=%u fault=%u lockout=%u\r\n",
+             (unsigned)dcdc.state, (unsigned)dcdc.fault,
+             dcdc.protection_lockout ? 1U : 0U);
+        return false;
+    }
+    if (g_bms.cell_voltage_diff_mv <= s_control.delta_threshold_mv) {
+        LOGI("BLC", "auto start blocked reason=delta_below_threshold delta=%umV threshold=%umV\r\n",
+             (unsigned)g_bms.cell_voltage_diff_mv,
+             (unsigned)s_control.delta_threshold_mv);
+        return false;
     }
     return true;
 }
@@ -284,6 +439,11 @@ void BLC_Control_Init(void)
         (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO);
     s_control.startup_ir_scan_active = false;
     s_control.route_stop_for_startup_ir = false;
+    s_control.ntc_scan_pending = false;
+    s_control.ntc_scan_baseline_generation = 0U;
+    if (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO) {
+        request_ntc_full_scan();
+    }
     s_control.cell_valid_mask = 0u;
     s_control.min_raw = 0u;
     s_control.max_raw = 0u;
@@ -413,6 +573,8 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
         g_bms.cell_voltage_diff_mv <= s_control.delta_threshold_mv) {
         return false;
     }
+
+    if (!balance_start_conditions_ready()) return false;
 
     s_control.balance_active = true;
     s_control.balance_stop_requested = false;
@@ -707,6 +869,12 @@ void BLC_Control_Process(uint32_t now_ms)
 
     if (route == NULL) {
         enter_fault();
+        return;
+    }
+
+    if (balance_power_sequence_active() && !thermal_safety_ready(false)) {
+        LOGW("BLC", "thermal safety lost during balance; recovery start\r\n");
+        begin_balance_recovery(now_ms);
         return;
     }
 
@@ -1026,15 +1194,22 @@ void BLC_Control_Process(uint32_t now_ms)
                     }
                     if (s_control.startup_ir_pending &&
                         BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO) {
-                        s_control.resume_after_scan = false;
-                        s_control.auto_scan_pending = false;
-                        s_control.balance_active = true;
-                        s_control.startup_ir_scan_active = true;
-                        s_control.target_index = 0U;
-                        s_control.ir_measurement_started = false;
-                        s_control.ir_measurement_done = false;
-                        s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
-                        LOGI("BLCIR", "startup IR scan start cell=1\r\n");
+                        if (measurement_start_conditions_ready()) {
+                            s_control.resume_after_scan = false;
+                            s_control.auto_scan_pending = false;
+                            s_control.balance_active = true;
+                            s_control.startup_ir_scan_active = true;
+                            s_control.target_index = 0U;
+                            s_control.ir_measurement_started = false;
+                            s_control.ir_measurement_done = false;
+                            s_control.state = BLC_CONTROL_BALANCE_ROUTE_START;
+                            LOGI("BLCIR", "startup IR scan start cell=1\r\n");
+                        } else {
+                            s_control.balance_active = false;
+                            s_control.resume_after_scan = false;
+                            s_control.auto_scan_pending = false;
+                            schedule_next_auto_scan(now_ms);
+                        }
                     } else if (s_control.balance_active) {
                         if (s_control.balance_stop_requested ||
                             s_control.max_raw <= BLC_EMPTY_PACK_MAX_RAW ||
@@ -1042,9 +1217,13 @@ void BLC_Control_Process(uint32_t now_ms)
                                 s_control.delta_threshold_mv) {
                             s_control.balance_active = false;
                             s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
-                        } else {
+                        } else if (balance_start_conditions_ready()) {
                             s_control.state =
                                 BLC_CONTROL_BALANCE_ROUTE_START;
+                        } else {
+                            s_control.balance_active = false;
+                            s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+                            schedule_next_auto_scan(now_ms);
                         }
                     }
                     if (s_control.resume_after_scan) {
@@ -1309,6 +1488,7 @@ void BLC_Control_Process(uint32_t now_ms)
         } else if (s_control.route_stop_for_scan) {
             s_control.route_stop_for_scan = false;
             s_control.ir_route_held = false;
+            request_ntc_full_scan();
             s_control.cell_valid_mask = 0u;
             s_control.scan_active = true;
             s_control.measurement_channel = 1u;
@@ -1530,6 +1710,7 @@ void BLC_Control_Process(uint32_t now_ms)
             s_control.measurement_channel = 0u;
             s_control.pending_measurement_channel = 0u;
             s_control.recovery_scan_pending = true;
+            request_ntc_full_scan();
             s_control.resume_after_scan =
                 !s_control.recovery_cycle_cooldown ||
                 (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO);

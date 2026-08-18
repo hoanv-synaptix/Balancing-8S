@@ -80,6 +80,11 @@ void DWIN_RequestRead(uint16_t vp)
     s_pending_ms = HAL_GetTick();
 }
 
+bool DWIN_IsConfigApplied(void)
+{
+    return s_boot_sync_complete && !s_runtime_config_pending;
+}
+
 static bool try_apply_config(void)
 {
     DCDC_RuntimeConfig_t dcdc;
