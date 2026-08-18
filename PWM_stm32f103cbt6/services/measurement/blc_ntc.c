@@ -148,7 +148,8 @@ void BLC_Ntc_Evaluate(uint8_t cell, const uint16_t raw_samples[BLC_NTC_SAMPLE_CO
         const int32_t delta = (int32_t)record->temperature_x10 -
                               record->temperature_filtered_x10;
         record->temperature_filtered_x10 = (int16_t)
-            ((int32_t)record->temperature_filtered_x10 + delta / 4);
+            ((int32_t)record->temperature_filtered_x10 +
+             delta / BLC_NTC_DISPLAY_IIR_DIVISOR);
     }
     record->valid = true; record->flags = flags; record->timestamp_ms = timestamp_ms;
     update_bms_temperature_summary();
