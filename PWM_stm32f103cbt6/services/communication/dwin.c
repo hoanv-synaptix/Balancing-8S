@@ -293,10 +293,18 @@ static void update_cache(void)
         s_overview[0] = clamp_word((int32_t)g_bms.cell_voltage_diff_mv / 10);
         s_overview[2] = clamp_word((int32_t)g_bms.cell_voltage_max_mv / 10);
     }
-    if (blc->balance_active && DCDC_PowerGetStatus(&dcdc) &&
-        dcdc.state != DCDC_STATE_IDLE && dcdc_current_get_sample(&current) && current.valid) {
-        s_overview[1] = clamp_word(current.current_ma / 10);
+    if (blc->balance_active) {
+        /* Keep the last real balancing current while the active cycle is in
+         * RELAX/IR states and DCDC is intentionally idle. A new valid DCDC
+         * sample replaces it on the next balancing pulse. */
+        if (DCDC_PowerGetStatus(&dcdc) &&
+            dcdc.state != DCDC_STATE_IDLE &&
+            dcdc_current_get_sample(&current) && current.valid) {
+            s_overview[1] = clamp_word(current.current_ma / 10);
+        }
     } else {
+        /* No active balance cycle: zero means balancing is unavailable or
+         * the delta/thermal/start conditions are not satisfied. */
         s_overview[1] = 0U;
     }
 }
