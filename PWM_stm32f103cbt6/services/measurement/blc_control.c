@@ -11,8 +11,10 @@
 #include "blc_v41_observer.h"
 #include "blc_ir.h"
 #include "dcdc_current.h"
+#include "relay.h"
 
 static BLC_Control_t s_control;
+static uint32_t s_relay_ntc_generation;
 static void enter_fault(void);
 static bool request_measurement_cell(uint8_t channel, bool allow_auto);
 static void begin_balance_recovery(uint32_t now_ms);
@@ -329,6 +331,58 @@ static bool balance_start_conditions_ready(void)
     return true;
 }
 
+static void process_relay_cell_temperature(void)
+{
+    board_ntc_status_t board_config = {0};
+    const uint32_t generation = BLC_Ntc_GetScanGeneration();
+    bool all_valid = true;
+    bool overtemperature = false;
+    uint8_t overtemperature_cell = 0U;
+    int16_t overtemperature_value = 0;
+
+    if (generation == s_relay_ntc_generation) return;
+    s_relay_ntc_generation = generation;
+    if (!board_ntc_get_status(&board_config)) return;
+
+    for (uint8_t cell = 1U; cell <= BLC_CONTROL_CELL_COUNT; ++cell) {
+        const BLC_NtcRecord_t *record = BLC_Ntc_GetRecord(cell);
+        if (record == NULL || !record->valid) {
+            all_valid = false;
+            continue;
+        }
+        if (!overtemperature &&
+            record->temperature_x10 >= board_config.max_temperature_x10) {
+            overtemperature = true;
+            overtemperature_cell = cell;
+            overtemperature_value = record->temperature_x10;
+        }
+    }
+
+    if (overtemperature) {
+        Relay_DisconnectForCellOvertemperature();
+        LOGW("RELAY", "load disconnected reason=cell_overtemperature "
+                     "cell=%u temp=%ld.%ld limit=%ld.%ld\r\n",
+             (unsigned)overtemperature_cell,
+             (long)(overtemperature_value / 10),
+             (long)(overtemperature_value < 0 ?
+                 -(overtemperature_value % 10) :
+                 overtemperature_value % 10),
+             (long)(board_config.max_temperature_x10 / 10),
+             (long)(board_config.max_temperature_x10 % 10));
+        return;
+    }
+
+    if (!all_valid) {
+        LOGW("RELAY", "load enable blocked ntc_scan_incomplete\r\n");
+        return;
+    }
+
+    if (!Relay_IsLoadEnabled()) {
+        Relay_SetLoadEnabled(true);
+        LOGI("RELAY", "load re-enabled all_cells_below_limit\r\n");
+    }
+}
+
 static void enter_fault(void)
 {
     if (balance_sequence_active()) {
@@ -428,6 +482,7 @@ void BLC_Control_Init(void)
     BLC_V41_Init();
     BLC_Ir_Init();
     BLC_Ntc_Init();
+    BLC_Ntc_SetScanIntervalMs(s_control.balance_relax_time_ms);
     s_control.balance_active = false;
     s_control.balance_stop_requested = false;
     s_control.ir_measurement_started = false;
@@ -441,9 +496,8 @@ void BLC_Control_Init(void)
     s_control.route_stop_for_startup_ir = false;
     s_control.ntc_scan_pending = false;
     s_control.ntc_scan_baseline_generation = 0U;
-    if (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO) {
-        request_ntc_full_scan();
-    }
+    s_relay_ntc_generation = BLC_Ntc_GetScanGeneration();
+    request_ntc_full_scan();
     s_control.cell_valid_mask = 0u;
     s_control.min_raw = 0u;
     s_control.max_raw = 0u;
@@ -610,6 +664,7 @@ bool BLC_Control_SetBalanceConfig(uint32_t balance_time_ms,
     s_control.balance_config_time_ms = balance_time_ms;
     s_control.delta_threshold_mv = (uint16_t)delta_threshold_mv;
     s_control.balance_relax_time_ms = relax_time_ms;
+    BLC_Ntc_SetScanIntervalMs(relax_time_ms);
     return true;
 }
 
@@ -633,6 +688,7 @@ bool BLC_Control_SetBalanceRelaxTimeMs(uint32_t relax_time_ms)
     }
 
     s_control.balance_relax_time_ms = relax_time_ms;
+    BLC_Ntc_SetScanIntervalMs(relax_time_ms);
     return true;
 }
 
@@ -1361,6 +1417,9 @@ void BLC_Control_Process(uint32_t now_ms)
             enter_fault();
             break;
         }
+        /* Both the startup IR scan and the relax IR pulse use the same
+         * 100 ms ramp + 50 ms settle window before ADC capture. */
+        s_control.ir_pulse_started_ms = now_ms;
         s_control.balance_started_ms = now_ms;
         s_control.balance_elapsed_ms = 0u;
         s_control.state_started_ms = now_ms;
@@ -1746,6 +1805,7 @@ void BLC_Control_Process(uint32_t now_ms)
     }
     BLC_Ntc_Process(now_ms, s_control.state != BLC_CONTROL_BALANCE_ANSW_POST_DELAY &&
                     s_control.state != BLC_CONTROL_BALANCE_IR_WAIT_SAMPLE);
+    process_relay_cell_temperature();
 }
 
 const BLC_Control_t *BLC_Control_GetState(void)

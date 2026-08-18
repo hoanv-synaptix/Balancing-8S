@@ -12,6 +12,7 @@
 #include "dcdc_config.h"
 #include "board_ntc.h"
 #include "dwin.h"
+#include "relay.h"
 #include "usart.h"
 
 #ifndef BLC_SYSTEM_TEST_ENABLED
@@ -155,6 +156,8 @@ void app_main_init(void)
         Error_Handler();
     }
     LOGI("APP", "logger ready\r\n");
+    Relay_Init();
+    LOGI("RELAY", "init disconnected\r\n");
     /* HMI_PWR is active-high.  Power the DWIN/RS485 side before its first
      * frame and allow the display supply to settle. */
     HAL_GPIO_WritePin(HMI_PWR_GPIO_Port, HMI_PWR_Pin, GPIO_PIN_SET);

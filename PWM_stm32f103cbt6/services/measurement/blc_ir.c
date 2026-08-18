@@ -151,7 +151,10 @@ void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *loaded_raw,
     } else if (record->current_ma < (int32_t)s_config.min_current_ma) {
         record->flags |= BLC_IR_FLAG_CURRENT_TOO_LOW;
     }
-    if (record->flags != BLC_IR_FLAG_NONE) {
+    /* A high VRC rail is accepted. Use the maximum measurable ADC voltage
+     * (approximately VDDA) in the normal resistance calculation. */
+    if ((record->flags & ~(uint32_t)BLC_IR_FLAG_ADC_RAIL) !=
+        BLC_IR_FLAG_NONE) {
         return;
     }
     record->resistance_mohm = (int32_t)(((int64_t)record->vrc_loaded_mv *

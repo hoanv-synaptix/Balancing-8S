@@ -13,8 +13,10 @@
 #define BLC_NTC_BETA_MIN 1000UL
 #define BLC_NTC_BETA_MAX 6000UL
 #define BLC_NTC_SAMPLE_COUNT 8U
-#define BLC_NTC_SETTLE_MS 1UL
-#define BLC_NTC_BACKGROUND_INTERVAL_MS 1000UL
+#define BLC_NTC_MUX_OFF_WAIT_MS 10UL
+#define BLC_NTC_MUX_SETTLE_MS 50UL
+#define BLC_NTC_SAMPLE_INTERVAL_MS 10UL
+#define BLC_NTC_DEFAULT_SCAN_INTERVAL_MS 3000UL
 #define BLC_NTC_RAW_LOW_RAIL 1U
 #define BLC_NTC_RAW_HIGH_RAIL 4094U
 #define BLC_NTC_RUNTIME_LOG_ENABLED 0U
@@ -38,6 +40,8 @@ typedef struct {
     uint16_t raw;
     uint32_t resistance_ohm;
     int16_t temperature_x10;
+    int16_t temperature_filtered_x10;
+    bool filtered_valid;
     uint16_t sample_span_raw;
     uint32_t flags;
     uint32_t timestamp_ms;
@@ -45,6 +49,7 @@ typedef struct {
 
 void BLC_Ntc_Init(void);
 void BLC_Ntc_Process(uint32_t now_ms, bool injected_available);
+void BLC_Ntc_SetScanIntervalMs(uint32_t interval_ms);
 bool BLC_Ntc_RequestFullScan(void);
 bool BLC_Ntc_SetConfig(uint32_t r25_ohm, uint32_t beta);
 const BLC_NtcConfig_t *BLC_Ntc_GetConfig(void);

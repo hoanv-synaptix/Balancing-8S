@@ -6,7 +6,7 @@ ProVersion=645
 SCREENDSIZE=480X272
 SPADDRESS=5000
 [IMG]
-00=00_logo.png
+00=00_boot_logo.png
 01=01_overview.png
 02=02_voltage.png
 03=03_temperature.png

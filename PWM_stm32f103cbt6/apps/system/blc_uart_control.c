@@ -202,10 +202,12 @@ static void print_blc_status(void)
     for (uint8_t cell = 1U; cell <= BLC_NTC_CELL_COUNT; ++cell) {
         const BLC_NtcRecord_t *ntc_record = BLC_Ntc_GetRecord(cell);
         if (ntc_record == NULL) continue;
-        LOGI("BLCNTC", "cell=%u valid=%u raw=%u r=%luOhm temp=%ldx0.1C span=%u flags=0x%08lx\r\n",
+        LOGI("BLCNTC", "cell=%u valid=%u raw=%u r=%luOhm temp=%ld/%ldx0.1C span=%u flags=0x%08lx\r\n",
              (unsigned)cell, ntc_record->valid ? 1U : 0U,
              (unsigned)ntc_record->raw, (unsigned long)ntc_record->resistance_ohm,
-             (long)ntc_record->temperature_x10, (unsigned)ntc_record->sample_span_raw,
+             (long)ntc_record->temperature_x10,
+             (long)ntc_record->temperature_filtered_x10,
+             (unsigned)ntc_record->sample_span_raw,
              (unsigned long)ntc_record->flags);
     }
     if (v41 != NULL) {

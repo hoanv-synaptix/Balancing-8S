@@ -8,15 +8,22 @@
 #include <math.h>
 #include <stddef.h>
 
-typedef enum { BLC_NTC_IDLE = 0, BLC_NTC_SETTLING } BLC_NtcState_t;
+typedef enum {
+    BLC_NTC_IDLE = 0,
+    BLC_NTC_MUX_OFF_WAIT,
+    BLC_NTC_MUX_SETTLE,
+    BLC_NTC_SAMPLE
+} BLC_NtcState_t;
 
 static BLC_NtcConfig_t s_config;
 static BLC_NtcRecord_t s_records[BLC_NTC_CELL_COUNT];
 static BLC_NtcState_t s_state;
 static uint8_t s_cell;
 static uint32_t s_deadline_ms;
-static bool s_full_scan;
 static uint32_t s_scan_generation;
+static uint32_t s_scan_interval_ms;
+static uint16_t s_samples[BLC_NTC_SAMPLE_COUNT];
+static uint8_t s_sample_count;
 
 static bool due(uint32_t now_ms, uint32_t deadline_ms)
 {
@@ -32,7 +39,11 @@ static uint16_t median_u16(const uint16_t values[BLC_NTC_SAMPLE_COUNT])
         while (j > 0U && sorted[j - 1U] > value) { sorted[j] = sorted[j - 1U]; --j; }
         sorted[j] = value;
     }
-    return sorted[BLC_NTC_SAMPLE_COUNT / 2U];
+    if ((BLC_NTC_SAMPLE_COUNT % 2U) != 0U) {
+        return sorted[BLC_NTC_SAMPLE_COUNT / 2U];
+    }
+    return (uint16_t)(((uint32_t)sorted[(BLC_NTC_SAMPLE_COUNT / 2U) - 1U] +
+                       (uint32_t)sorted[BLC_NTC_SAMPLE_COUNT / 2U] + 1U) / 2U);
 }
 
 static void mux_disable(void)
@@ -57,10 +68,11 @@ static void update_bms_temperature_summary(void)
 {
     bool found = false;
     for (uint8_t i = 0U; i < BLC_NTC_CELL_COUNT; ++i) {
-        if (!s_records[i].valid) continue;
-        g_bms.cell_temp_x10[i] = s_records[i].temperature_x10;
-        if (!found || s_records[i].temperature_x10 > g_bms.cell_temp_max) {
-            g_bms.cell_temp_max = s_records[i].temperature_x10;
+        if (!s_records[i].valid || !s_records[i].filtered_valid) continue;
+        g_bms.cell_temp_x10[i] = s_records[i].temperature_filtered_x10;
+        if (!found || s_records[i].temperature_filtered_x10 >
+                         g_bms.cell_temp_max) {
+            g_bms.cell_temp_max = s_records[i].temperature_filtered_x10;
             g_bms.cell_temp_max_idx = i;
             found = true;
         }
@@ -71,9 +83,19 @@ void BLC_Ntc_Init(void)
 {
     s_config = (BLC_NtcConfig_t){ BLC_NTC_R25_DEFAULT_OHM, BLC_NTC_BETA_DEFAULT, true };
     for (uint8_t i = 0U; i < BLC_NTC_CELL_COUNT; ++i) s_records[i] = (BLC_NtcRecord_t){0};
-    s_state = BLC_NTC_IDLE; s_cell = 1U; s_deadline_ms = HAL_GetTick(); s_full_scan = false;
+    s_state = BLC_NTC_IDLE; s_cell = 1U; s_deadline_ms = HAL_GetTick();
     s_scan_generation = 0U;
+    s_scan_interval_ms = BLC_NTC_DEFAULT_SCAN_INTERVAL_MS;
+    s_sample_count = 0U;
+    for (uint8_t i = 0U; i < BLC_NTC_SAMPLE_COUNT; ++i) s_samples[i] = 0U;
     mux_disable();
+}
+
+void BLC_Ntc_SetScanIntervalMs(uint32_t interval_ms)
+{
+    if (interval_ms != 0U) {
+        s_scan_interval_ms = interval_ms;
+    }
 }
 
 bool BLC_Ntc_SetConfig(uint32_t r25_ohm, uint32_t beta)
@@ -94,7 +116,7 @@ const BLC_NtcRecord_t *BLC_Ntc_GetRecord(uint8_t cell)
 bool BLC_Ntc_RequestFullScan(void)
 {
     if (s_state != BLC_NTC_IDLE) return false;
-    s_cell = 1U; s_full_scan = true; s_deadline_ms = HAL_GetTick(); return true;
+    s_cell = 1U; s_deadline_ms = HAL_GetTick(); return true;
 }
 
 void BLC_Ntc_Evaluate(uint8_t cell, const uint16_t raw_samples[BLC_NTC_SAMPLE_COUNT],
@@ -119,34 +141,101 @@ void BLC_Ntc_Evaluate(uint8_t cell, const uint16_t raw_samples[BLC_NTC_SAMPLE_CO
         const float tx10 = (tk - 273.15f) * 10.0f;
         record->temperature_x10 = (int16_t)(tx10 >= 0.0f ? tx10 + 0.5f : tx10 - 0.5f);
     }
+    if (!record->filtered_valid) {
+        record->temperature_filtered_x10 = record->temperature_x10;
+        record->filtered_valid = true;
+    } else {
+        const int32_t delta = (int32_t)record->temperature_x10 -
+                              record->temperature_filtered_x10;
+        record->temperature_filtered_x10 = (int16_t)
+            ((int32_t)record->temperature_filtered_x10 + delta / 4);
+    }
     record->valid = true; record->flags = flags; record->timestamp_ms = timestamp_ms;
     update_bms_temperature_summary();
 }
 
 void BLC_Ntc_Process(uint32_t now_ms, bool injected_available)
 {
-    uint16_t samples[BLC_NTC_SAMPLE_COUNT] = {0}; uint32_t flags = BLC_NTC_FLAG_NONE;
-    if (!injected_available) { if (s_state != BLC_NTC_IDLE) { mux_disable(); s_state = BLC_NTC_IDLE; } return; }
-    if (s_state == BLC_NTC_IDLE) {
-        if (!due(now_ms, s_deadline_ms)) return;
-        mux_select(s_cell); s_deadline_ms = now_ms + BLC_NTC_SETTLE_MS; s_state = BLC_NTC_SETTLING; return;
-    }
-    if (!due(now_ms, s_deadline_ms)) return;
-    for (uint8_t i = 0U; i < BLC_NTC_SAMPLE_COUNT; ++i) if (!ADC_InjectedReadChannel(ADC_CHANNEL_4, &samples[i])) { flags |= BLC_NTC_FLAG_ADC_ERROR; break; }
-    mux_disable();
-    if (flags != BLC_NTC_FLAG_NONE) { BLC_Ntc_Evaluate(s_cell, samples, now_ms, flags); }
-    else BLC_Ntc_Evaluate(s_cell, samples, now_ms, BLC_NTC_FLAG_NONE);
 #if BLC_NTC_RUNTIME_LOG_ENABLED
-    {
-        const BLC_NtcRecord_t *r = BLC_Ntc_GetRecord(s_cell);
-        LOGI("BLCNTC", "cell=%u valid=%u raw=%u r=%luOhm temp=%ldx0.1C span=%u flags=0x%08lx\r\n", (unsigned)s_cell, r->valid ? 1U : 0U, (unsigned)r->raw, (unsigned long)r->resistance_ohm, (long)r->temperature_x10, (unsigned)r->sample_span_raw, (unsigned long)r->flags);
+    uint8_t completed_cell = 0U;
+#endif
+    if (!injected_available) {
+        if (s_state != BLC_NTC_IDLE) {
+            mux_disable();
+            s_state = BLC_NTC_IDLE;
+            s_deadline_ms = now_ms;
+        }
+        return;
+    }
+
+    switch (s_state) {
+    case BLC_NTC_IDLE:
+        if (!due(now_ms, s_deadline_ms)) return;
+        mux_disable();
+        s_deadline_ms = now_ms + BLC_NTC_MUX_OFF_WAIT_MS;
+        s_state = BLC_NTC_MUX_OFF_WAIT;
+        return;
+
+    case BLC_NTC_MUX_OFF_WAIT:
+        if (!due(now_ms, s_deadline_ms)) return;
+        mux_select(s_cell);
+        s_deadline_ms = now_ms + BLC_NTC_MUX_SETTLE_MS;
+        s_state = BLC_NTC_MUX_SETTLE;
+        return;
+
+    case BLC_NTC_MUX_SETTLE:
+        if (!due(now_ms, s_deadline_ms)) return;
+        s_sample_count = 0U;
+        s_deadline_ms = now_ms;
+        s_state = BLC_NTC_SAMPLE;
+        return;
+
+    case BLC_NTC_SAMPLE:
+        if (!due(now_ms, s_deadline_ms)) return;
+        if (!ADC_InjectedReadChannel(ADC_CHANNEL_4,
+                                     &s_samples[s_sample_count])) {
+            mux_disable();
+#if BLC_NTC_RUNTIME_LOG_ENABLED
+            completed_cell = s_cell;
+#endif
+            BLC_Ntc_Evaluate(s_cell, s_samples, now_ms,
+                             BLC_NTC_FLAG_ADC_ERROR);
+            s_state = BLC_NTC_IDLE;
+            s_cell = (s_cell < BLC_NTC_CELL_COUNT) ? (uint8_t)(s_cell + 1U) : 1U;
+            s_deadline_ms = now_ms;
+            break;
+        }
+        ++s_sample_count;
+        if (s_sample_count < BLC_NTC_SAMPLE_COUNT) {
+            s_deadline_ms = now_ms + BLC_NTC_SAMPLE_INTERVAL_MS;
+            return;
+        }
+
+        mux_disable();
+#if BLC_NTC_RUNTIME_LOG_ENABLED
+        completed_cell = s_cell;
+#endif
+        BLC_Ntc_Evaluate(s_cell, s_samples, now_ms, BLC_NTC_FLAG_NONE);
+        s_state = BLC_NTC_IDLE;
+        if (s_cell < BLC_NTC_CELL_COUNT) {
+            ++s_cell;
+            s_deadline_ms = now_ms;
+        } else {
+            s_cell = 1U;
+            ++s_scan_generation;
+            s_deadline_ms = now_ms + s_scan_interval_ms;
+        }
+        break;
+    }
+#if BLC_NTC_RUNTIME_LOG_ENABLED
+    if (completed_cell != 0U) {
+        const BLC_NtcRecord_t *r = BLC_Ntc_GetRecord(completed_cell);
+        LOGI("BLCNTC", "cell=%u valid=%u raw=%u r=%luOhm temp=%ld/%ldx0.1C span=%u flags=0x%08lx\r\n",
+             (unsigned)completed_cell, r->valid ? 1U : 0U,
+             (unsigned)r->raw, (unsigned long)r->resistance_ohm,
+             (long)r->temperature_x10,
+             (long)r->temperature_filtered_x10,
+             (unsigned)r->sample_span_raw, (unsigned long)r->flags);
     }
 #endif
-    ++s_cell;
-    if (s_cell > BLC_NTC_CELL_COUNT) {
-        s_cell = 1U;
-        s_full_scan = false;
-        ++s_scan_generation;
-    }
-    s_deadline_ms = now_ms + (s_full_scan ? 0U : BLC_NTC_BACKGROUND_INTERVAL_MS); s_state = BLC_NTC_IDLE;
 }

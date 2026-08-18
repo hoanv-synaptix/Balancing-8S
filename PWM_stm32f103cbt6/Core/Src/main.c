@@ -765,7 +765,8 @@ static void MX_GPIO_Init(void)
   HAL_GPIO_WritePin(GPIOA, HMI_PWR_Pin|RS485_DIR_Pin|BLE_nWK_Pin|HC595_SP1_NSS_Pin|PWMA_TIM1_Pin|GPIO_PIN_11, GPIO_PIN_RESET);
 
   /*Configure GPIO pin Output Level */
-  HAL_GPIO_WritePin(GPIOB, ANSW_IO_Pin|RELAY_IO_Pin|ANSW_nEN_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, ANSW_IO_Pin|ANSW_nEN_Pin, GPIO_PIN_RESET);
+  HAL_GPIO_WritePin(GPIOB, RELAY_IO_Pin, GPIO_PIN_SET);
   HAL_GPIO_WritePin(GPIOB, HC595_nOE_Pin|HC595_nMR_Pin, GPIO_PIN_SET);
 
   /*Configure GPIO pins : ANSW_A_IO_Pin ANSW_B_IO_Pin ANSW_C_IO_Pin */

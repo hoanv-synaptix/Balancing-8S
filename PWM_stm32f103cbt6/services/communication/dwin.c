@@ -261,7 +261,10 @@ static void update_cache(void)
             s_voltage[i] = clamp_word((int32_t)g_bms.cell_voltage_mv[i] / 10);
         }
         const BLC_IrRecord_t *ir = BLC_Ir_GetRecord((uint8_t)(i + 1U));
-        if (ir != NULL && ir->valid) s_ir[i] = clamp_word((int32_t)ir->resistance_mohm * 10);
+        if (ir != NULL && ir->valid) {
+            /* DWIN resistance fields are integer mOhm values (scale x1). */
+            s_ir[i] = clamp_word((int32_t)ir->resistance_mohm);
+        }
     }
     {
         const uint32_t generation = BLC_Ntc_GetScanGeneration();
@@ -273,10 +276,10 @@ static void update_cache(void)
                     BLC_Ntc_GetRecord((uint8_t)(i + 1U));
                 if (ntc == NULL || !ntc->valid) continue;
                 /* Commit all eight values to the DWIN cache at once. */
-                s_temperature[i] = clamp_word(ntc->temperature_x10);
+                s_temperature[i] = clamp_word(ntc->temperature_filtered_x10);
                 if (!temperature_valid ||
-                    ntc->temperature_x10 > max_temperature_x10) {
-                    max_temperature_x10 = ntc->temperature_x10;
+                    ntc->temperature_filtered_x10 > max_temperature_x10) {
+                    max_temperature_x10 = ntc->temperature_filtered_x10;
                 }
                 temperature_valid = true;
             }
