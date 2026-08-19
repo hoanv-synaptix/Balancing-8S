@@ -14,10 +14,22 @@
 #include <limits.h>
 #include <string.h>
 
-#define DWIN_BOOT_SYNC_INTERVAL_MS 100UL
 #define DWIN_DISPLAY_REFRESH_MS    1000UL
+#define DWIN_SOFT_RESET_INTERVAL_MS 43200000UL
+#define DWIN_SOFT_RESET_BOOT_WAIT_MS 2000UL
+#define DWIN_SYNC_STEP_INTERVAL_MS 100UL
+#define DWIN_SOFT_RESET_RETRY_MAX 3U
 #define DWIN_FRAME_MAX        64U
 #define DWIN_FRAME_TIMEOUT_MS 30UL
+
+typedef enum
+{
+    DWIN_SYNC_NORMAL = 0,
+    DWIN_SYNC_RESET_SEND,
+    DWIN_SYNC_RESET_WAIT_BOOT,
+    DWIN_SYNC_SETTINGS,
+    DWIN_SYNC_DISPLAY
+} DWIN_SyncState_t;
 
 static uint16_t s_voltage[8];
 static uint16_t s_temperature[8];
@@ -29,8 +41,12 @@ static DWIN_BlcConfig_t s_pending_config;
 static bool s_runtime_config_pending;
 static bool s_config_deferred_logged;
 static bool s_boot_sync_complete;
-static uint8_t s_boot_sync_step;
-static uint32_t s_boot_sync_next_ms;
+static DWIN_SyncState_t s_sync_state;
+static uint8_t s_sync_step;
+static uint32_t s_sync_next_ms;
+static uint32_t s_sync_deadline_ms;
+static uint8_t s_reset_retry_count;
+static uint32_t s_next_soft_reset_ms;
 static uint16_t s_pending_vp;
 static uint32_t s_pending_ms;
 static uint32_t s_next_refresh_ms;
@@ -39,6 +55,8 @@ static uint8_t s_frame_len;
 static uint32_t s_frame_started_ms;
 static const uint16_t s_setting_vps[3] = {0x1029U, 0x1030U, 0x1031U};
 
+static void update_cache(void);
+
 static uint16_t be16(const uint8_t *p) { return (uint16_t)(((uint16_t)p[0] << 8) | p[1]); }
 static uint16_t clamp_word(int32_t value)
 {
@@ -46,13 +64,15 @@ static uint16_t clamp_word(int32_t value)
     return value > 65535 ? 65535U : (uint16_t)value;
 }
 
-static void send_frame(const uint8_t *data, uint8_t length)
+static bool send_frame(const uint8_t *data, uint8_t length)
 {
     const uint16_t sent = usart2_tx(data, length);
     if (sent != length) {
         LOGW("DWIN", "TX failed len=%u sent=%u\r\n",
              (unsigned)length, (unsigned)sent);
+        return false;
     }
+    return true;
 }
 
 void DWIN_WriteWords(uint16_t vp, const uint16_t *data, uint8_t count)
@@ -68,14 +88,15 @@ void DWIN_WriteWords(uint16_t vp, const uint16_t *data, uint8_t count)
         frame[6U + 2U * i] = (uint8_t)(data[i] >> 8);
         frame[7U + 2U * i] = (uint8_t)data[i];
     }
-    send_frame(frame, (uint8_t)(6U + 2U * count));
+    (void)send_frame(frame, (uint8_t)(6U + 2U * count));
 }
 
 void DWIN_RequestRead(uint16_t vp)
 {
     const uint8_t frame[] = {0xA5U, 0x5AU, 0x04U, 0x83U,
                              (uint8_t)(vp >> 8), (uint8_t)vp, 0x01U};
-    send_frame(frame, sizeof(frame));
+    if (s_sync_state != DWIN_SYNC_NORMAL) return;
+    (void)send_frame(frame, sizeof(frame));
     s_pending_vp = vp;
     s_pending_ms = HAL_GetTick();
 }
@@ -83,6 +104,46 @@ void DWIN_RequestRead(uint16_t vp)
 bool DWIN_IsConfigApplied(void)
 {
     return s_boot_sync_complete && !s_runtime_config_pending;
+}
+
+bool DWIN_IsResyncActive(void)
+{
+    return s_sync_state != DWIN_SYNC_NORMAL;
+}
+
+static void reload_config_from_flash(void)
+{
+    DWIN_BlcConfig_t flash_config;
+    if (DWIN_ConfigLoad(&flash_config)) {
+        s_config = flash_config;
+        s_pending_config = flash_config;
+        LOGI("DWIN", "resync config loaded from flash delta=%u current=%u temp=%u\r\n",
+             (unsigned)s_config.delta_voltage_cV,
+             (unsigned)s_config.balance_current_cA,
+             (unsigned)s_config.overtemperature_c);
+    } else {
+        LOGW("DWIN", "resync flash config invalid; keeping RAM config\r\n");
+    }
+}
+
+bool DWIN_RequestSoftReset(void)
+{
+    if (s_sync_state != DWIN_SYNC_NORMAL || !s_boot_sync_complete) {
+        return false;
+    }
+    reload_config_from_flash();
+    s_boot_sync_complete = false;
+    s_runtime_config_pending = true;
+    s_config_deferred_logged = false;
+    s_sync_step = 0U;
+    s_reset_retry_count = 0U;
+    s_sync_state = DWIN_SYNC_RESET_SEND;
+    s_sync_next_ms = HAL_GetTick();
+    s_frame_len = 0U;
+    s_pending_vp = 0U;
+    usart2_flush();
+    LOGI("DWIN", "soft reset requested\r\n");
+    return true;
 }
 
 static bool try_apply_config(void)
@@ -167,30 +228,90 @@ static void apply_event_setting(uint16_t vp, uint16_t value)
     }
 }
 
-static void boot_sync_process(uint32_t now_ms)
+static void sync_settings_step(uint32_t now_ms)
 {
     uint16_t value;
-    uint16_t vp;
+    const uint16_t vp = s_setting_vps[s_sync_step];
 
-    if (s_boot_sync_complete ||
-        (int32_t)(now_ms - s_boot_sync_next_ms) < 0) {
-        return;
-    }
-    if (s_boot_sync_step >= 3U) {
-        s_boot_sync_complete = true;
-        LOGI("DWIN", "boot sync complete\r\n");
-        return;
-    }
-
-    vp = s_setting_vps[s_boot_sync_step];
+    if ((int32_t)(now_ms - s_sync_next_ms) < 0) return;
     if (vp == 0x1029U) value = s_config.delta_voltage_cV;
     else if (vp == 0x1030U) value = s_config.balance_current_cA;
     else value = s_config.overtemperature_c;
     DWIN_WriteWords(vp, &value, 1U);
-    LOGI("DWIN", "boot sync write vp=0x%04x value=%u\r\n",
+    LOGI("DWIN", "sync setting vp=0x%04x value=%u\r\n",
          (unsigned)vp, (unsigned)value);
-    ++s_boot_sync_step;
-    s_boot_sync_next_ms = now_ms + DWIN_BOOT_SYNC_INTERVAL_MS;
+    ++s_sync_step;
+    s_sync_next_ms = now_ms + DWIN_SYNC_STEP_INTERVAL_MS;
+    if (s_sync_step >= 3U) {
+        s_sync_step = 0U;
+        s_sync_state = DWIN_SYNC_DISPLAY;
+        LOGI("DWIN", "sync display start\r\n");
+    }
+}
+
+static void sync_display_step(uint32_t now_ms)
+{
+    if ((int32_t)(now_ms - s_sync_next_ms) < 0) return;
+    update_cache();
+    if (s_sync_step == 0U) DWIN_WriteWords(0x1000U, s_overview, 4U);
+    else if (s_sync_step == 1U) DWIN_WriteWords(0x1004U, s_voltage, 8U);
+    else if (s_sync_step == 2U) DWIN_WriteWords(0x1012U, s_temperature, 8U);
+    else DWIN_WriteWords(0x1021U, s_ir, 8U);
+    ++s_sync_step;
+    s_sync_next_ms = now_ms + DWIN_SYNC_STEP_INTERVAL_MS;
+    if (s_sync_step >= 4U) {
+        s_sync_state = DWIN_SYNC_NORMAL;
+        s_boot_sync_complete = true;
+        s_next_soft_reset_ms = now_ms + DWIN_SOFT_RESET_INTERVAL_MS;
+        LOGI("DWIN", "resync complete\r\n");
+    }
+}
+
+static void sync_process(uint32_t now_ms)
+{
+    static const uint8_t reset_frame[] =
+        {0xA5U, 0x5AU, 0x07U, 0x82U, 0x00U, 0x04U,
+         0x55U, 0xAAU, 0x5AU, 0xA5U};
+
+    switch (s_sync_state) {
+    case DWIN_SYNC_RESET_SEND:
+        if ((int32_t)(now_ms - s_sync_next_ms) < 0) return;
+        if (send_frame(reset_frame, sizeof(reset_frame))) {
+            s_sync_state = DWIN_SYNC_RESET_WAIT_BOOT;
+            s_sync_deadline_ms = now_ms + DWIN_SOFT_RESET_BOOT_WAIT_MS;
+            s_sync_step = 0U;
+            LOGI("DWIN", "soft reset sent; wait HMI boot\r\n");
+        } else if (s_reset_retry_count < DWIN_SOFT_RESET_RETRY_MAX) {
+            ++s_reset_retry_count;
+            s_sync_next_ms = now_ms + DWIN_SYNC_STEP_INTERVAL_MS;
+            LOGW("DWIN", "soft reset retry=%u\r\n",
+                 (unsigned)s_reset_retry_count);
+        } else {
+            s_sync_state = DWIN_SYNC_NORMAL;
+            s_boot_sync_complete = true;
+            s_next_soft_reset_ms = now_ms + DWIN_SOFT_RESET_INTERVAL_MS;
+            LOGE("DWIN", "soft reset failed; resync aborted\r\n");
+        }
+        break;
+    case DWIN_SYNC_RESET_WAIT_BOOT:
+        if ((int32_t)(now_ms - s_sync_deadline_ms) < 0) return;
+        usart2_flush();
+        s_frame_len = 0U;
+        s_pending_vp = 0U;
+        s_sync_state = DWIN_SYNC_SETTINGS;
+        s_sync_step = 0U;
+        s_sync_next_ms = now_ms;
+        LOGI("DWIN", "sync settings start\r\n");
+        break;
+    case DWIN_SYNC_SETTINGS:
+        sync_settings_step(now_ms);
+        break;
+    case DWIN_SYNC_DISPLAY:
+        sync_display_step(now_ms);
+        break;
+    default:
+        break;
+    }
 }
 
 static void handle_frame(const uint8_t *frame, uint8_t length)
@@ -327,8 +448,12 @@ void DWIN_Init(void)
     s_runtime_config_pending = true;
     s_config_deferred_logged = false;
     s_boot_sync_complete = false;
-    s_boot_sync_step = 0U;
-    s_boot_sync_next_ms = HAL_GetTick() + DWIN_BOOT_SYNC_INTERVAL_MS;
+    s_sync_state = DWIN_SYNC_SETTINGS;
+    s_sync_step = 0U;
+    s_sync_next_ms = HAL_GetTick() + DWIN_SYNC_STEP_INTERVAL_MS;
+    s_sync_deadline_ms = 0U;
+    s_reset_retry_count = 0U;
+    s_next_soft_reset_ms = 0U;
     s_pending_vp = 0U;
     s_next_refresh_ms = HAL_GetTick();
     LOGI("DWIN", "config loaded from flash delta=%u current=%u temp=%u\r\n",
@@ -339,13 +464,26 @@ void DWIN_Init(void)
 
 void DWIN_Process(uint32_t now_ms)
 {
+    if (s_sync_state != DWIN_SYNC_NORMAL) {
+        usart2_flush();
+        s_frame_len = 0U;
+        sync_process(now_ms);
+        return;
+    }
+
     receive_process(now_ms);
     if (BLC_Control_GetState() != NULL && !try_apply_config()) {
         /* Keep the pending configuration until the next safe point. */
     }
-    boot_sync_process(now_ms);
-    if (s_pending_vp != 0U && (uint32_t)(now_ms - s_pending_ms) > 100U) s_pending_vp = 0U;
+    if (s_pending_vp != 0U &&
+        (uint32_t)(now_ms - s_pending_ms) > 100U) {
+        s_pending_vp = 0U;
+    }
     update_cache();
+    if ((int32_t)(now_ms - s_next_soft_reset_ms) >= 0) {
+        (void)DWIN_RequestSoftReset();
+        return;
+    }
     if ((int32_t)(now_ms - s_next_refresh_ms) >= 0) {
         DWIN_WriteWords(0x1000U, s_overview, 4U);
         DWIN_WriteWords(0x1004U, s_voltage, 8U);

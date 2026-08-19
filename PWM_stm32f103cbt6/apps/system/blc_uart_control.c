@@ -8,6 +8,7 @@
 #include "dcdc_current.h"
 #include "dcdc_power.h"
 #include "dcdc_voltage.h"
+#include "dwin.h"
 #include "logger.h"
 #include "usart.h"
 
@@ -1177,6 +1178,28 @@ static void process_power_command(char *line)
     }
 }
 
+static void process_dwin_command(char *line)
+{
+    char *cursor = line;
+    char *root = next_token(&cursor);
+    char *command = next_token(&cursor);
+
+    if (root == NULL || command == NULL || strcmp(root, "DWIN") != 0) {
+        LOGW("DWIN", "invalid command\r\n");
+        return;
+    }
+    if (strcmp(command, "RESET") == 0 && next_token(&cursor) == NULL) {
+        LOGI("DWIN", "soft reset %s\r\n",
+             DWIN_RequestSoftReset() ? "accepted" : "rejected");
+        return;
+    }
+    if (strcmp(command, "HELP") == 0 && next_token(&cursor) == NULL) {
+        LOGI("DWIN", "RESET\r\n");
+        return;
+    }
+    LOGW("DWIN", "invalid command\r\n");
+}
+
 static void finish_command(void)
 {
     if (s_command_length == 0U) {
@@ -1184,7 +1207,9 @@ static void finish_command(void)
     }
     s_command[s_command_length] = '\0';
     uppercase_command();
-    if (strncmp((char *)s_command, "DCDC", 4U) == 0) {
+    if (strncmp((char *)s_command, "DWIN", 4U) == 0) {
+        process_dwin_command((char *)s_command);
+    } else if (strncmp((char *)s_command, "DCDC", 4U) == 0) {
         process_dcdc_command((char *)s_command);
     } else if (strncmp((char *)s_command, "BLC", 3U) == 0) {
         process_blc_command((char *)s_command);
