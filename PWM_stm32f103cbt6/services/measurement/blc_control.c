@@ -1548,6 +1548,9 @@ void BLC_Control_Process(uint32_t now_ms)
                 s_control.balance_active = false;
                 s_control.state = BLC_CONTROL_MEAS_IDLE;
                 if (s_control.ir_scan_is_post_balance) {
+                    if (ir_valid) {
+                        BLC_Ir_CommitScan();
+                    }
                     s_control.ir_scan_is_post_balance = false;
                     s_control.ir_measurement_started = false;
                     s_control.ir_measurement_done = false;
@@ -1555,6 +1558,7 @@ void BLC_Control_Process(uint32_t now_ms)
                          ir_valid ? 1U : 0U);
                     schedule_next_auto_scan(now_ms);
                 } else if (ir_valid) {
+                    BLC_Ir_CommitScan();
                     s_control.startup_ir_pending = false;
                     LOGI("BLCIR", "startup IR scan complete valid=1\r\n");
                     if (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO &&

@@ -60,6 +60,8 @@ void BLC_Ir_Init(void);
 bool BLC_Ir_SetConfig(uint32_t gain_x10, uint32_t min_current_ma);
 const BLC_IrConfig_t *BLC_Ir_GetConfig(void);
 const BLC_IrRecord_t *BLC_Ir_GetRecord(uint8_t cell);
+uint32_t BLC_Ir_GetScanGeneration(void);
+void BLC_Ir_CommitScan(void);
 void BLC_Ir_Invalidate(uint8_t cell, uint32_t flags, uint32_t timestamp_ms,
                        uint32_t pulse_id);
 void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *loaded_raw,

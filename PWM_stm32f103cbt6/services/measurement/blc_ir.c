@@ -4,6 +4,7 @@
 
 static BLC_IrConfig_t s_config;
 static BLC_IrRecord_t s_records[BLC_IR_CELL_COUNT];
+static uint32_t s_scan_generation;
 
 static uint16_t median_u16(const uint16_t *values, uint8_t count)
 {
@@ -52,6 +53,7 @@ void BLC_Ir_Init(void)
 {
     s_config.gain_x10 = BLC_IR_VRC_GAIN_X10_DEFAULT;
     s_config.min_current_ma = BLC_IR_MIN_CURRENT_MA_DEFAULT;
+    s_scan_generation = 0U;
     for (uint8_t i = 0U; i < BLC_IR_CELL_COUNT; ++i) {
         s_records[i] = (BLC_IrRecord_t){0};
     }
@@ -172,4 +174,16 @@ void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *loaded_raw,
             BLC_IR_RESISTANCE_IIR_DIVISOR;
     }
     record->valid = true;
+}
+
+uint32_t BLC_Ir_GetScanGeneration(void)
+{
+    return s_scan_generation;
+}
+
+void BLC_Ir_CommitScan(void)
+{
+    if (s_scan_generation != UINT32_MAX) {
+        ++s_scan_generation;
+    }
 }

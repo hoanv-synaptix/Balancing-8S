@@ -18,6 +18,7 @@
 #define DWIN_SOFT_RESET_INTERVAL_MS 43200000UL
 #define DWIN_SOFT_RESET_BOOT_WAIT_MS 2000UL
 #define DWIN_SYNC_STEP_INTERVAL_MS 100UL
+#define DWIN_COLOR_SYNC_INTERVAL_MS 20UL
 #define DWIN_SOFT_RESET_RETRY_MAX 3U
 #define DWIN_FRAME_MAX        64U
 #define DWIN_FRAME_TIMEOUT_MS 30UL
@@ -28,14 +29,31 @@ typedef enum
     DWIN_SYNC_RESET_SEND,
     DWIN_SYNC_RESET_WAIT_BOOT,
     DWIN_SYNC_SETTINGS,
-    DWIN_SYNC_DISPLAY
+    DWIN_SYNC_DISPLAY,
+    DWIN_SYNC_COLORS
 } DWIN_SyncState_t;
 
+#define DWIN_COLOR_NORMAL 0xFFFFU
+#define DWIN_COLOR_MAX    0xF800U
+#define DWIN_COLOR_MIN    0x07E0U
+
+typedef struct
+{
+    uint8_t min_mask;
+    uint8_t max_mask;
+    bool valid;
+} DWIN_ExtremaState_t;
+
 static uint16_t s_voltage[8];
+static uint32_t s_voltage_generation;
 static uint16_t s_temperature[8];
 static uint32_t s_temperature_generation;
 static uint16_t s_ir[8];
+static uint32_t s_ir_generation;
 static uint16_t s_overview[4];
+static DWIN_ExtremaState_t s_voltage_extrema;
+static DWIN_ExtremaState_t s_temperature_extrema;
+static DWIN_ExtremaState_t s_ir_extrema;
 static DWIN_BlcConfig_t s_config;
 static DWIN_BlcConfig_t s_pending_config;
 static bool s_runtime_config_pending;
@@ -54,6 +72,15 @@ static uint8_t s_frame[DWIN_FRAME_MAX];
 static uint8_t s_frame_len;
 static uint32_t s_frame_started_ms;
 static const uint16_t s_setting_vps[3] = {0x1029U, 0x1030U, 0x1031U};
+static const uint16_t s_voltage_color_sp[8] =
+    {0x8003U, 0x8013U, 0x8023U, 0x8033U,
+     0x8043U, 0x8053U, 0x8063U, 0x8073U};
+static const uint16_t s_temperature_color_sp[8] =
+    {0x8083U, 0x8093U, 0x80A3U, 0x80B3U,
+     0x80C3U, 0x80D3U, 0x80E3U, 0x80F3U};
+static const uint16_t s_ir_color_sp[8] =
+    {0x8103U, 0x8113U, 0x8123U, 0x8133U,
+     0x8143U, 0x8153U, 0x8163U, 0x8173U};
 
 static void update_cache(void);
 
@@ -198,6 +225,102 @@ static bool config_value_valid(const DWIN_BlcConfig_t *config)
            config->overtemperature_c <= DWIN_CONFIG_TEMP_MAX_C;
 }
 
+static void write_color(uint16_t sp, uint16_t color)
+{
+    DWIN_WriteWords(sp, &color, 1U);
+}
+
+static void calculate_extrema(const int32_t values[8],
+                              uint8_t *min_mask,
+                              uint8_t *max_mask)
+{
+    int32_t min_value = values[0];
+    int32_t max_value = values[0];
+    uint8_t min_bits = 1U;
+    uint8_t max_bits = 1U;
+
+    for (uint8_t i = 1U; i < 8U; ++i) {
+        if (values[i] < min_value) {
+            min_value = values[i];
+            min_bits = (uint8_t)(1U << i);
+        } else if (values[i] == min_value) {
+            min_bits |= (uint8_t)(1U << i);
+        }
+        if (values[i] > max_value) {
+            max_value = values[i];
+            max_bits = (uint8_t)(1U << i);
+        } else if (values[i] == max_value) {
+            max_bits |= (uint8_t)(1U << i);
+        }
+    }
+
+    if (min_value == max_value) {
+        min_bits = 0U;
+        max_bits = 0U;
+    }
+    *min_mask = min_bits;
+    *max_mask = max_bits;
+}
+
+static void update_extrema_colors(const uint16_t color_sp[8],
+                                  DWIN_ExtremaState_t *state,
+                                  const int32_t values[8])
+{
+    uint8_t new_min_mask;
+    uint8_t new_max_mask;
+    const bool send = s_sync_state == DWIN_SYNC_NORMAL;
+
+    calculate_extrema(values, &new_min_mask, &new_max_mask);
+    if (state->valid && state->min_mask == new_min_mask &&
+        state->max_mask == new_max_mask) {
+        return;
+    }
+
+    if (send) {
+        const uint8_t old_colored =
+            (uint8_t)(state->min_mask | state->max_mask);
+        for (uint8_t i = 0U; i < 8U; ++i) {
+            const uint8_t bit = (uint8_t)(1U << i);
+            const uint16_t old_color =
+                (state->max_mask & bit) != 0U ? DWIN_COLOR_MAX :
+                ((state->min_mask & bit) != 0U ? DWIN_COLOR_MIN :
+                                                 DWIN_COLOR_NORMAL);
+            const uint16_t new_color =
+                (new_max_mask & bit) != 0U ? DWIN_COLOR_MAX :
+                ((new_min_mask & bit) != 0U ? DWIN_COLOR_MIN :
+                                              DWIN_COLOR_NORMAL);
+            if ((old_colored & bit) != 0U && old_color != new_color) {
+                write_color(color_sp[i], DWIN_COLOR_NORMAL);
+            }
+        }
+        for (uint8_t i = 0U; i < 8U; ++i) {
+            const uint8_t bit = (uint8_t)(1U << i);
+            if ((new_max_mask & bit) != 0U) {
+                write_color(color_sp[i], DWIN_COLOR_MAX);
+            } else if ((new_min_mask & bit) != 0U) {
+                write_color(color_sp[i], DWIN_COLOR_MIN);
+            }
+        }
+    }
+    state->min_mask = new_min_mask;
+    state->max_mask = new_max_mask;
+    state->valid = true;
+}
+
+static void sync_all_extrema_colors(const uint16_t color_sp[8],
+                                    const DWIN_ExtremaState_t *state)
+{
+    if (!state->valid) return;
+    for (uint8_t i = 0U; i < 8U; ++i) {
+        const uint8_t bit = (uint8_t)(1U << i);
+        if ((state->max_mask & bit) != 0U) {
+            write_color(color_sp[i], DWIN_COLOR_MAX);
+        } else if ((state->min_mask & bit) != 0U) {
+            write_color(color_sp[i], DWIN_COLOR_MIN);
+        }
+    }
+}
+
 static void apply_event_setting(uint16_t vp, uint16_t value)
 {
     DWIN_BlcConfig_t next = s_config;
@@ -260,11 +383,41 @@ static void sync_display_step(uint32_t now_ms)
     ++s_sync_step;
     s_sync_next_ms = now_ms + DWIN_SYNC_STEP_INTERVAL_MS;
     if (s_sync_step >= 4U) {
+        s_sync_step = 0U;
+        s_sync_state = DWIN_SYNC_COLORS;
+        s_sync_next_ms = now_ms;
+        LOGI("DWIN", "sync colors start\r\n");
+    }
+}
+
+static void sync_colors_step(uint32_t now_ms)
+{
+    const uint16_t *color_sp;
+
+    if ((int32_t)(now_ms - s_sync_next_ms) < 0) return;
+    if (s_sync_step < 8U) {
+        color_sp = s_voltage_color_sp;
+        write_color(color_sp[s_sync_step], DWIN_COLOR_NORMAL);
+    } else if (s_sync_step < 16U) {
+        color_sp = s_temperature_color_sp;
+        write_color(color_sp[s_sync_step - 8U], DWIN_COLOR_NORMAL);
+    } else if (s_sync_step < 24U) {
+        color_sp = s_ir_color_sp;
+        write_color(color_sp[s_sync_step - 16U], DWIN_COLOR_NORMAL);
+    } else {
+        sync_all_extrema_colors(s_voltage_color_sp, &s_voltage_extrema);
+        sync_all_extrema_colors(s_temperature_color_sp,
+                                &s_temperature_extrema);
+        sync_all_extrema_colors(s_ir_color_sp, &s_ir_extrema);
         s_sync_state = DWIN_SYNC_NORMAL;
         s_boot_sync_complete = true;
         s_next_soft_reset_ms = now_ms + DWIN_SOFT_RESET_INTERVAL_MS;
+        s_next_refresh_ms = now_ms + DWIN_DISPLAY_REFRESH_MS;
         LOGI("DWIN", "resync complete\r\n");
+        return;
     }
+    ++s_sync_step;
+    s_sync_next_ms = now_ms + DWIN_COLOR_SYNC_INTERVAL_MS;
 }
 
 static void sync_process(uint32_t now_ms)
@@ -308,6 +461,9 @@ static void sync_process(uint32_t now_ms)
         break;
     case DWIN_SYNC_DISPLAY:
         sync_display_step(now_ms);
+        break;
+    case DWIN_SYNC_COLORS:
+        sync_colors_step(now_ms);
         break;
     default:
         break;
@@ -377,44 +533,70 @@ static void update_cache(void)
     DCDC_PowerStatus_t dcdc = {0};
     DCDC_CurrentSample_t current = {0};
     if (blc == NULL) return;
-    for (uint8_t i = 0U; i < 8U; ++i) {
-        if ((blc->cell_valid_mask & (uint8_t)(1U << i)) != 0U) {
-            s_voltage[i] = clamp_word((int32_t)g_bms.cell_voltage_mv[i] / 10);
+    if (blc->cell_valid_mask == 0xFFU &&
+        blc->scan_generation != s_voltage_generation) {
+        int32_t values[8];
+        for (uint8_t i = 0U; i < 8U; ++i) {
+            values[i] = g_bms.cell_voltage_mv[i];
+            s_voltage[i] = clamp_word(values[i] / 10);
         }
-        const BLC_IrRecord_t *ir = BLC_Ir_GetRecord((uint8_t)(i + 1U));
-        if (ir != NULL && ir->valid) {
-            /* Display the 1/8 IIR result; raw resistance remains available
-             * in the record and debug log. */
-            s_ir[i] = clamp_word((int32_t)(ir->resistance_filter_valid
-                ? ir->resistance_filtered_mohm : ir->resistance_mohm));
-        }
+        s_overview[0] = clamp_word((int32_t)g_bms.cell_voltage_diff_mv / 10);
+        s_overview[2] = clamp_word((int32_t)g_bms.cell_voltage_min_mv / 10);
+        update_extrema_colors(s_voltage_color_sp, &s_voltage_extrema, values);
+        s_voltage_generation = blc->scan_generation;
     }
     {
         const uint32_t generation = BLC_Ntc_GetScanGeneration();
         if (generation != s_temperature_generation) {
+            int32_t values[8];
             int16_t max_temperature_x10 = INT16_MIN;
-            bool temperature_valid = false;
+            bool all_valid = true;
             for (uint8_t i = 0U; i < 8U; ++i) {
                 const BLC_NtcRecord_t *ntc =
                     BLC_Ntc_GetRecord((uint8_t)(i + 1U));
-                if (ntc == NULL || !ntc->valid) continue;
-                /* Commit all eight values to the DWIN cache at once. */
-                s_temperature[i] = clamp_word(ntc->temperature_filtered_x10);
-                if (!temperature_valid ||
-                    ntc->temperature_filtered_x10 > max_temperature_x10) {
-                    max_temperature_x10 = ntc->temperature_filtered_x10;
+                if (ntc == NULL || !ntc->valid) {
+                    all_valid = false;
+                    break;
                 }
-                temperature_valid = true;
+                values[i] = ntc->temperature_filtered_x10;
             }
-            if (temperature_valid) {
+            if (all_valid) {
+                for (uint8_t i = 0U; i < 8U; ++i) {
+                    s_temperature[i] = clamp_word(values[i]);
+                    if (values[i] > max_temperature_x10) {
+                        max_temperature_x10 = (int16_t)values[i];
+                    }
+                }
                 s_overview[3] = clamp_word(max_temperature_x10);
+                update_extrema_colors(s_temperature_color_sp,
+                                      &s_temperature_extrema, values);
+                s_temperature_generation = generation;
             }
-            s_temperature_generation = generation;
         }
     }
-    if (blc->cell_valid_mask == 0xFFU) {
-        s_overview[0] = clamp_word((int32_t)g_bms.cell_voltage_diff_mv / 10);
-        s_overview[2] = clamp_word((int32_t)g_bms.cell_voltage_max_mv / 10);
+    {
+        const uint32_t generation = BLC_Ir_GetScanGeneration();
+        if (generation != s_ir_generation) {
+            int32_t values[8];
+            bool all_valid = true;
+            for (uint8_t i = 0U; i < 8U; ++i) {
+                const BLC_IrRecord_t *ir =
+                    BLC_Ir_GetRecord((uint8_t)(i + 1U));
+                if (ir == NULL || !ir->valid) {
+                    all_valid = false;
+                    break;
+                }
+                values[i] = ir->resistance_filter_valid
+                    ? ir->resistance_filtered_mohm : ir->resistance_mohm;
+            }
+            if (all_valid) {
+                for (uint8_t i = 0U; i < 8U; ++i) {
+                    s_ir[i] = clamp_word(values[i]);
+                }
+                update_extrema_colors(s_ir_color_sp, &s_ir_extrema, values);
+                s_ir_generation = generation;
+            }
+        }
     }
     if (blc->balance_active) {
         /* Keep the last real balancing current while the active cycle is in
@@ -435,10 +617,15 @@ static void update_cache(void)
 void DWIN_Init(void)
 {
     memset(s_voltage, 0, sizeof(s_voltage));
+    s_voltage_generation = 0U;
     memset(s_temperature, 0, sizeof(s_temperature));
     s_temperature_generation = 0U;
     memset(s_ir, 0, sizeof(s_ir));
+    s_ir_generation = 0U;
     memset(s_overview, 0, sizeof(s_overview));
+    s_voltage_extrema = (DWIN_ExtremaState_t){0U, 0U, false};
+    s_temperature_extrema = (DWIN_ExtremaState_t){0U, 0U, false};
+    s_ir_extrema = (DWIN_ExtremaState_t){0U, 0U, false};
     DWIN_ConfigDefaults(&s_config);
     if (!DWIN_ConfigLoad(&s_config)) {
         DWIN_ConfigDefaults(&s_config);
