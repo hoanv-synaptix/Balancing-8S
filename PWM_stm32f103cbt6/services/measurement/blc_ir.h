@@ -8,15 +8,17 @@
 #define BLC_IR_ANSW_HIGH_TIME_MS          5UL
 #define BLC_IR_POST_ANSW_DELAY_MS         5UL
 #define BLC_IR_STARTUP_RAMP_MS            100UL
-#define BLC_IR_SETTLE_AFTER_RAMP_MS       50UL
+#define BLC_IR_SETTLE_AFTER_RAMP_MS       400UL
 #define BLC_IR_SAMPLE_DELAY_MS            (BLC_IR_STARTUP_RAMP_MS + \
                                            BLC_IR_SETTLE_AFTER_RAMP_MS)
 #define BLC_IR_SAMPLE_COUNT               8U
+#define BLC_IR_TEST_CURRENT_MA            2000U
+#define BLC_IR_TEST_MIN_CURRENT_MA        900U
 #define BLC_IR_VRC_GAIN_X10_DEFAULT       86U
-#define BLC_IR_MIN_CURRENT_MA_DEFAULT     100U
+#define BLC_IR_MIN_CURRENT_MA_DEFAULT     BLC_IR_TEST_MIN_CURRENT_MA
 #define BLC_IR_VRC_GAIN_X10_MIN           1U
 #define BLC_IR_VRC_GAIN_X10_MAX           1000U
-#define BLC_IR_MIN_CURRENT_MA_MIN          1U
+#define BLC_IR_MIN_CURRENT_MA_MIN          BLC_IR_TEST_MIN_CURRENT_MA
 #define BLC_IR_MIN_CURRENT_MA_MAX          10000U
 #define BLC_IR_RAW_LOW_RAIL                1U
 #define BLC_IR_RAW_HIGH_RAIL               4094U

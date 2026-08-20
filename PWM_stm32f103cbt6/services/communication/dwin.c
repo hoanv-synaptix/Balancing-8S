@@ -4,6 +4,7 @@
 #include "blc_control.h"
 #include "blc_ir.h"
 #include "blc_ntc.h"
+#include "blc_service.h"
 #include "board_ntc.h"
 #include "dcdc_current.h"
 #include "dcdc_power.h"
@@ -20,6 +21,7 @@
 #define DWIN_SYNC_STEP_INTERVAL_MS 100UL
 #define DWIN_COLOR_SYNC_INTERVAL_MS 20UL
 #define DWIN_SOFT_RESET_RETRY_MAX 3U
+#define DWIN_CONFIG_STABLE_TIME_MS 1000UL
 #define DWIN_FRAME_MAX        64U
 #define DWIN_FRAME_TIMEOUT_MS 30UL
 
@@ -57,6 +59,8 @@ static DWIN_ExtremaState_t s_ir_extrema;
 static DWIN_BlcConfig_t s_config;
 static DWIN_BlcConfig_t s_pending_config;
 static bool s_runtime_config_pending;
+static bool s_config_save_pending;
+static uint32_t s_config_stable_deadline_ms;
 static bool s_config_deferred_logged;
 static bool s_boot_sync_complete;
 static DWIN_SyncState_t s_sync_state;
@@ -178,7 +182,7 @@ static bool try_apply_config(void)
     DCDC_RuntimeConfig_t dcdc;
     const BLC_Control_t *blc = BLC_Control_GetState();
     bool applied = true;
-    if (!s_runtime_config_pending) return true;
+    if (!s_runtime_config_pending || s_config_save_pending) return false;
     if (blc == NULL || blc->balance_active) {
         return false;
     }
@@ -338,17 +342,45 @@ static void apply_event_setting(uint16_t vp, uint16_t value)
         next.balance_current_cA == s_config.balance_current_cA &&
         next.overtemperature_c == s_config.overtemperature_c) return;
 
-    if (DWIN_ConfigSave(&next)) {
-        s_config = next;
-        s_pending_config = next;
-        s_runtime_config_pending = true;
-        s_config_deferred_logged = false;
-        LOGI("DWIN", "runtime setting changed vp=0x%04x value=%u\r\n",
-             (unsigned)vp, (unsigned)value);
-        (void)try_apply_config();
-    } else {
-        LOGW("DWIN", "setting save failed vp=0x%04x\r\n", (unsigned)vp);
+    s_config = next;
+    s_pending_config = next;
+    s_runtime_config_pending = true;
+    s_config_save_pending = true;
+    s_config_stable_deadline_ms = HAL_GetTick() +
+                                  DWIN_CONFIG_STABLE_TIME_MS;
+    s_config_deferred_logged = false;
+    LOGI("DWIN", "runtime setting changed vp=0x%04x value=%u; "
+         "save after 3s stable\r\n", (unsigned)vp, (unsigned)value);
+}
+
+static bool config_save_safe(void)
+{
+    const BLC_Control_t *blc = BLC_Control_GetState();
+    const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
+    DCDC_PowerStatus_t dcdc = {0};
+
+    return blc != NULL && !blc->balance_active &&
+           blc->state == BLC_CONTROL_MEAS_IDLE &&
+           route != NULL && BLC_GetOwner(route) == BLC_OWNER_NONE &&
+           BLC_IsIdle(route) && !route->timed_sequence_active &&
+           DCDC_PowerGetStatus(&dcdc) && dcdc.state == DCDC_STATE_IDLE;
+}
+
+static void process_pending_config_save(uint32_t now_ms)
+{
+    if (!s_config_save_pending ||
+        (int32_t)(now_ms - s_config_stable_deadline_ms) < 0) {
+        return;
     }
+    if (!config_save_safe()) {
+        return;
+    }
+    if (!DWIN_ConfigSave(&s_pending_config)) {
+        LOGW("DWIN", "setting save failed; retry pending\r\n");
+        return;
+    }
+    s_config_save_pending = false;
+    LOGI("DWIN", "setting saved after 3s stable\r\n");
 }
 
 static void sync_settings_step(uint32_t now_ms)
@@ -598,18 +630,28 @@ static void update_cache(void)
             }
         }
     }
-    if (blc->balance_active) {
-        /* Keep the last real balancing current while the active cycle is in
-         * RELAX/IR states and DCDC is intentionally idle. A new valid DCDC
-         * sample replaces it on the next balancing pulse. */
+    /* Keep the last balancing current throughout the complete balance
+     * sequence.  The state briefly passes through POWER_STOP/RELAX and the
+     * IR pulse states while DCDC is intentionally idle; checking only
+     * BALANCE_RELAX made the overview value drop to zero during those
+     * transitions. */
+    const bool balance_sequence =
+        blc->state >= BLC_CONTROL_BALANCE_ROUTE_START &&
+        blc->state <= BLC_CONTROL_BALANCE_RECOVERY;
+    if (blc->state == BLC_CONTROL_BALANCE_RUN) {
+        /* During the active pulse, replace the cached value with the latest
+         * valid DCDC feedback sample. */
         if (DCDC_PowerGetStatus(&dcdc) &&
             dcdc.state != DCDC_STATE_IDLE &&
             dcdc_current_get_sample(&current) && current.valid) {
             s_overview[1] = clamp_word(current.current_ma / 10);
         }
+    } else if (balance_sequence) {
+        /* DCDC is intentionally idle during relax/IR/stop transitions.
+         * Keep the last valid balancing current visible until the sequence
+         * leaves the balance state machine. */
     } else {
-        /* No active balance cycle: zero means balancing is unavailable or
-         * the delta/thermal/start conditions are not satisfied. */
+        /* IR, startup scan, normal scan and idle are not balancing output. */
         s_overview[1] = 0U;
     }
 }
@@ -633,6 +675,8 @@ void DWIN_Init(void)
     }
     s_pending_config = s_config;
     s_runtime_config_pending = true;
+    s_config_save_pending = false;
+    s_config_stable_deadline_ms = 0U;
     s_config_deferred_logged = false;
     s_boot_sync_complete = false;
     s_sync_state = DWIN_SYNC_SETTINGS;
@@ -659,6 +703,7 @@ void DWIN_Process(uint32_t now_ms)
     }
 
     receive_process(now_ms);
+    process_pending_config_save(now_ms);
     if (BLC_Control_GetState() != NULL && !try_apply_config()) {
         /* Keep the pending configuration until the next safe point. */
     }

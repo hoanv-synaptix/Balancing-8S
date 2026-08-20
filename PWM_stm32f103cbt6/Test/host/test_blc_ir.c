@@ -21,7 +21,8 @@ static void test_valid_median_and_loaded_voltage(void)
     const BLC_IrRecord_t *record;
 
     BLC_Ir_Init();
-    CHECK(BLC_Ir_SetConfig(86U, 100U), "IR config accepted");
+    CHECK(BLC_Ir_SetConfig(86U, BLC_IR_TEST_MIN_CURRENT_MA),
+          "IR config accepted");
     BLC_Ir_Evaluate(1U, loaded, current, BLC_IR_SAMPLE_COUNT,
                     3301000U, 123U, 7U, BLC_IR_FLAG_NONE);
     record = BLC_Ir_GetRecord(1U);

@@ -150,7 +150,8 @@ void BLC_Ir_Evaluate(uint8_t cell, const uint16_t *loaded_raw,
     }
     if (record->current_ma <= 0) {
         record->flags |= BLC_IR_FLAG_CURRENT_INVALID;
-    } else if (record->current_ma < (int32_t)s_config.min_current_ma) {
+    } else if (record->current_ma < (int32_t)BLC_IR_TEST_MIN_CURRENT_MA ||
+               record->current_ma < (int32_t)s_config.min_current_ma) {
         record->flags |= BLC_IR_FLAG_CURRENT_TOO_LOW;
     }
     /* A high VRC rail is accepted. Use the maximum measurable ADC voltage

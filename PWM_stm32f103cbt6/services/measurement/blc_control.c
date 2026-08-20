@@ -22,6 +22,45 @@ static bool thermal_safety_ready(bool log_reason);
 static bool measurement_start_conditions_ready(void);
 static bool balance_start_conditions_ready(void);
 static bool cell_scan_valid(void);
+static DCDC_RuntimeConfig_t s_ir_saved_dcdc_config;
+static bool s_ir_dcdc_config_saved;
+
+static bool prepare_ir_dcdc_config(void)
+{
+    DCDC_RuntimeConfig_t config;
+
+    if (s_ir_dcdc_config_saved) {
+        return true;
+    }
+    if (!DCDC_PowerGetConfig(&config)) {
+        return false;
+    }
+    s_ir_saved_dcdc_config = config;
+    if (config.current_max_ma < (int32_t)BLC_IR_TEST_CURRENT_MA) {
+        config.current_max_ma = (int32_t)BLC_IR_TEST_CURRENT_MA;
+    }
+    config.current_setpoint_ma = (int32_t)BLC_IR_TEST_CURRENT_MA;
+    if (!DCDC_PowerSetConfig(&config)) {
+        return false;
+    }
+    s_ir_dcdc_config_saved = true;
+    LOGI("BLCIR", "DCDC IR current target=%umA\r\n",
+         (unsigned)BLC_IR_TEST_CURRENT_MA);
+    return true;
+}
+
+static bool restore_ir_dcdc_config(void)
+{
+    if (!s_ir_dcdc_config_saved) {
+        return true;
+    }
+    if (!DCDC_PowerSetConfig(&s_ir_saved_dcdc_config)) {
+        return false;
+    }
+    s_ir_dcdc_config_saved = false;
+    LOGI("BLCIR", "DCDC balance current config restored\r\n");
+    return true;
+}
 
 static bool ir_scan_start_ready(void)
 {
@@ -1428,6 +1467,11 @@ void BLC_Control_Process(uint32_t now_ms)
                      BLC_IR_POST_ANSW_DELAY_MS)) {
             break;
         }
+        if (s_control.startup_ir_scan_active && !prepare_ir_dcdc_config()) {
+            BLC_V4_Abort(BLC_V4_FLAG_DCDC_FAULT);
+            enter_fault();
+            break;
+        }
         BLC_V4_PulseStart();
         if (!DCDC_PowerRequestStart()) {
             BLC_V4_Abort(BLC_V4_FLAG_DCDC_FAULT);
@@ -1658,6 +1702,14 @@ void BLC_Control_Process(uint32_t now_ms)
                      BLC_IR_POST_ANSW_DELAY_MS)) {
             break;
         }
+        if (!prepare_ir_dcdc_config()) {
+            BLC_Ir_Invalidate((uint8_t)(s_control.target_index + 1U),
+                              BLC_IR_FLAG_CURRENT_INVALID, now_ms,
+                              ir_pulse_id());
+            s_control.ir_measurement_done = true;
+            enter_fault();
+            break;
+        }
         if (!DCDC_PowerRequestStart()) {
             BLC_Ir_Invalidate((uint8_t)(s_control.target_index + 1U),
                               BLC_IR_FLAG_CURRENT_INVALID, now_ms,
@@ -1738,6 +1790,10 @@ void BLC_Control_Process(uint32_t now_ms)
                         DCDC_STOP_TIMEOUT_MS)) {
                 enter_fault();
             }
+            break;
+        }
+        if (!restore_ir_dcdc_config()) {
+            enter_fault();
             break;
         }
         s_control.ir_measurement_done = true;
