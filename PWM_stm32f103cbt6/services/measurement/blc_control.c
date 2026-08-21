@@ -367,7 +367,10 @@ static bool balance_start_conditions_ready(void)
     DCDC_PowerStatus_t dcdc = {0};
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
     if (!measurement_start_conditions_ready()) return false;
-    
+    if (!startup_ir_scan_valid()) {
+        LOGW("BLC", "auto start blocked reason=ir_invalid\r\n");
+        return false;
+    }
     if (!DWIN_IsConfigApplied()) {
         LOGW("BLC", "auto start blocked reason=config_pending\r\n");
         return false;
@@ -680,6 +683,7 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
         s_control.balance_active || s_control.scan_auto ||
         s_control.measurement_auto ||
         !cell_scan_valid() ||
+        !startup_ir_scan_valid() ||
         !DCDC_PowerGetStatus(&dcdc_status) ||
         dcdc_status.state != DCDC_STATE_IDLE ||
         dcdc_status.mode != DCDC_MODE_CC_CV ||
@@ -1610,15 +1614,10 @@ void BLC_Control_Process(uint32_t now_ms)
                     LOGI("BLCIR", "post-balance IR scan complete valid=%u\r\n",
                          ir_valid ? 1U : 0U);
                     schedule_next_auto_scan(now_ms);
-                } else {
-                    if (ir_valid) {
-                        BLC_Ir_CommitScan();
-                        LOGI("BLCIR", "startup IR scan complete valid=1\r\n");
-                    } else {
-                        LOGW("BLCIR", "startup IR scan incomplete; skipping\r\n");
-                    }
+                } else if (ir_valid) {
+                    BLC_Ir_CommitScan();
                     s_control.startup_ir_pending = false;
-                    
+                    LOGI("BLCIR", "startup IR scan complete valid=1\r\n");
                     if (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO &&
                         balance_start_conditions_ready()) {
                         if (!BLC_Control_RequestBalanceStart(0u)) {
@@ -1627,6 +1626,10 @@ void BLC_Control_Process(uint32_t now_ms)
                     } else {
                         schedule_next_auto_scan(now_ms);
                     }
+                } else {
+                    LOGW("BLCIR", "startup IR scan incomplete; retry after Vcell scan\r\n");
+                    s_control.startup_ir_pending = true;
+                    schedule_next_auto_scan(now_ms);
                 }
             }
         } else if (s_control.route_stop_for_scan) {
