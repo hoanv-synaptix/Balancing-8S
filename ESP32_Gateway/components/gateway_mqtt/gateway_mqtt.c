@@ -19,7 +19,7 @@ static void process_mqtt_data(esp_mqtt_event_handle_t event) {
     
     // 1. Lệnh OTA
     if (strcmp(topic, CONFIG_MQTT_CMD_TOPIC) == 0) {
-        if (strcmp(data, CONFIG_MQTT_CMD_UPDATE_PAYLOAD) == 0) {
+        if (strncmp(data, CONFIG_MQTT_CMD_UPDATE_PAYLOAD, strlen(CONFIG_MQTT_CMD_UPDATE_PAYLOAD)) == 0) {
             ESP_LOGI(TAG, "Triggering OTA Check...");
             esp_mqtt_client_publish(s_client, CONFIG_MQTT_STATUS_TOPIC, "Triggering OTA Check...", 0, 0, 0);
             ota_cloud_check_now(NULL, true);
@@ -125,7 +125,24 @@ static void process_mqtt_data(esp_mqtt_event_handle_t event) {
                 if (item) cfg.ocp_ma = item->valueint;
                 
                 if (bms_master_set_config(&cfg) == ESP_OK) {
-                    esp_mqtt_client_publish(s_client, TOPIC_CONFIG_RES, "{\"type\":\"SET_ACK\",\"status\":\"SUCCESS\"}", 0, 0, 0);
+                    cJSON *ack = cJSON_CreateObject();
+                    cJSON_AddStringToObject(ack, "type", "SET_ACK");
+                    cJSON_AddStringToObject(ack, "status", "SUCCESS");
+                    cJSON_AddNumberToObject(ack, "delta_cv", cfg.delta_cv);
+                    cJSON_AddNumberToObject(ack, "current_ca", cfg.current_ca);
+                    cJSON_AddNumberToObject(ack, "overtemp_c", cfg.overtemp_c);
+                    cJSON_AddNumberToObject(ack, "balance_ms", cfg.balance_ms);
+                    cJSON_AddNumberToObject(ack, "relax_ms", cfg.relax_ms);
+                    cJSON_AddNumberToObject(ack, "vset_mv", cfg.vset_mv);
+                    cJSON_AddNumberToObject(ack, "ovp_mv", cfg.ovp_mv);
+                    cJSON_AddNumberToObject(ack, "ocp_ma", cfg.ocp_ma);
+                    
+                    char *str = cJSON_PrintUnformatted(ack);
+                    if (str) {
+                        esp_mqtt_client_publish(s_client, TOPIC_CONFIG_RES, str, 0, 0, 0);
+                        free(str);
+                    }
+                    cJSON_Delete(ack);
                 } else {
                     esp_mqtt_client_publish(s_client, TOPIC_CONFIG_RES, "{\"type\":\"SET_ACK\",\"status\":\"FAILED\"}", 0, 0, 0);
                 }

@@ -66,7 +66,15 @@ Cập nhật một hoặc nhiều thông số cấu hình. Gateway sẽ tự đ�
   ```json
   {
     "type": "SET_ACK",
-    "status": "SUCCESS"
+    "status": "SUCCESS",
+    "delta_cv": 62,
+    "current_ca": 200,
+    "overtemp_c": 99,
+    "balance_ms": 30000,
+    "relax_ms": 3000,
+    "vset_mv": 15000,
+    "ovp_mv": 18050,
+    "ocp_ma": 3000
   }
   ```
 
