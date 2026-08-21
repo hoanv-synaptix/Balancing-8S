@@ -14,6 +14,7 @@
 #include "dwin.h"
 #include "relay.h"
 #include "usart.h"
+#include "stm32_ota_client.h"
 
 #ifndef BLC_SYSTEM_TEST_ENABLED
 #define BLC_SYSTEM_TEST_ENABLED 0
@@ -163,8 +164,13 @@ void app_main_init(void)
     HAL_GPIO_WritePin(HMI_PWR_GPIO_Port, HMI_PWR_Pin, GPIO_PIN_SET);
     HAL_Delay(1500U);
     LOGI("DWIN", "HMI power enabled\r\n");
+    usart1_init();
     usart2_init();
     DWIN_Init();
+    
+    // OTA Client uses USART1
+    extern UART_HandleTypeDef huart1;
+    STM32_OTA_Client_Init(&huart1);
 
     /* Initialize/calibrate ADCs and capture VREFINT before DCDC owns the
      * ADC1 trigger path.  Without this call adc_get_vdd_uv() remains at the
@@ -248,8 +254,12 @@ void app_main_init(void)
 void app_main_loop(void)
 {
     const uint32_t now_ms = HAL_GetTick();
+    
+    STM32_OTA_Client_Poll();
     BLC_Service_Process(now_ms);
+#ifndef DISABLE_LOGS
     BLC_UartControl_Process();
+#endif
 #if BLC_CONTROL_ENABLED
     BLC_Control_Process(now_ms);
 #endif

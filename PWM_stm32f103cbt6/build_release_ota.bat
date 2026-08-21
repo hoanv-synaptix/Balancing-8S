@@ -1,17 +1,17 @@
 @echo off
 cd /d "%~dp0"
 echo ========================================
-echo Building PWM_stm32f103cbt6 with CMake...
+echo Building RELEASE profile (OTA, NO CLI, LOGS DISABLED)
 echo ========================================
 
-cmake -B build/Debug -G Ninja
+cmake --preset Release
 if errorlevel 1 (
     echo CMake Configure Failed!
     pause
     exit /b %errorlevel%
 )
 
-cmake --build build/Debug
+cmake --build --preset Release
 if errorlevel 1 (
     echo Build Failed!
     pause
@@ -19,5 +19,5 @@ if errorlevel 1 (
 )
 
 echo.
-echo Build Successful!
+echo Build Successful! Binary is at: build\Release\PWM_stm32f103cbt6.bin
 pause

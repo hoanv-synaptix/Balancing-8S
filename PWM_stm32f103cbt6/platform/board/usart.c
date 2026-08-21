@@ -27,6 +27,8 @@ void usart1_init(void) {
     gpio.Pin = BLE_nWK_Pin;
     HAL_GPIO_Init(BLE_nWK_GPIO_Port, &gpio);
     HAL_GPIO_WritePin(BLE_nWK_GPIO_Port, BLE_nWK_Pin, GPIO_PIN_SET);
+    
+    __HAL_UART_ENABLE_IT(&huart1, UART_IT_RXNE);
 }
 void usart2_init(void) {
     /* DWIN uses the USART2 RXNE path.  The ring is drained by the main loop;
@@ -137,7 +139,7 @@ void usart3_irq_handler(void)
  * static ring buffers. Defined as weak so they can be overridden.
  * The actual handlers in stm32f1xx_it.c are the ones that fire;
  * these weak versions provide ring-buffer RX when used from there. */
-void __attribute__((weak)) USART1_IRQHandler(void) {
+void usart1_irq_handler(void) {
     if (__HAL_UART_GET_FLAG(&huart1, UART_FLAG_RXNE)) {
         uint8_t data = (uint8_t)(huart1.Instance->DR & 0xFF);
         uart_rx_push(&uart1_ring, data);

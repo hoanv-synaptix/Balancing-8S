@@ -12,8 +12,8 @@
 
 #include <stdbool.h>
 
-extern UART_HandleTypeDef huart2;
-#define YMODEM_UART &huart2
+extern UART_HandleTypeDef huart1;
+#define YMODEM_UART &huart1
 
 /* Private functions */
 static uint16_t UpdateCRC16(uint16_t crcIn, uint8_t byte)
