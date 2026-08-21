@@ -1897,6 +1897,26 @@ void BLC_Control_Process(uint32_t now_ms)
     process_relay_cell_temperature();
 }
 
+void BLC_Control_Suspend(void)
+{
+    /* Force completely stop all background auto logic */
+    s_control.measurement_stop_requested = true;
+    s_control.balance_stop_requested = true;
+    
+    /* Disable auto modes */
+    s_control.scan_auto = false;
+    s_control.measurement_auto = false;
+    s_control.auto_scan_pending = false;
+    s_control.resume_after_scan = false;
+    s_control.startup_ir_pending = false;
+    s_control.startup_ir_scan_active = false;
+    s_control.recovery_scan_pending = false;
+    s_control.ntc_scan_pending = false;
+    
+    /* Push auto next scan far into future to prevent trigger */
+    s_control.auto_next_scan_ms = UINT32_MAX;
+}
+
 const BLC_Control_t *BLC_Control_GetState(void)
 {
     return &s_control;

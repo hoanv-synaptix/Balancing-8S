@@ -174,6 +174,7 @@ bool BLC_Control_SetNtcConfig(uint32_t r25_ohm, uint32_t beta);
 bool BLC_Control_RequestNtcScan(void);
 bool BLC_Control_RequestEnable(bool enable);
 bool BLC_Control_RequestPwm(bool enable);
+void BLC_Control_Suspend(void);
 const BLC_Control_t *BLC_Control_GetState(void);
 
 /* Pure evaluation helper used by both runtime logic and host automation. */
