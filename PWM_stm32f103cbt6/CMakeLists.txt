@@ -51,9 +51,10 @@ file(GLOB_RECURSE USER_SOURCES CONFIGURE_DEPENDS
 list(FILTER USER_SOURCES EXCLUDE REGEX "[Dd]rivers/STM32F1xx_HAL_Driver")
 list(FILTER USER_SOURCES EXCLUDE REGEX "[Dd]rivers/CMSIS")
 list(FILTER USER_SOURCES EXCLUDE REGEX "platform/board/spi_msp\\.c$")
-# Exclude CLI and tests to save space for OTA
+# Exclude CLI, tests, and old OTA client to save space for OTA
 if(CMAKE_BUILD_TYPE STREQUAL "Release")
     list(FILTER USER_SOURCES EXCLUDE REGEX "apps/system/blc_uart_control\\.c$")
+    list(FILTER USER_SOURCES EXCLUDE REGEX "apps/system/stm32_ota_client\\.c$")
     list(FILTER USER_SOURCES EXCLUDE REGEX "apps/system/blc_test\\.c$")
     list(FILTER USER_SOURCES EXCLUDE REGEX "apps/system/factory_test\\.c$")
 endif()

@@ -14,7 +14,7 @@
 #include "dwin.h"
 #include "relay.h"
 #include "usart.h"
-#include "stm32_ota_client.h"
+#include "bms_serial_link.h"
 
 #ifndef BLC_SYSTEM_TEST_ENABLED
 #define BLC_SYSTEM_TEST_ENABLED 0
@@ -170,7 +170,7 @@ void app_main_init(void)
     
     // OTA Client uses USART1
     extern UART_HandleTypeDef huart1;
-    STM32_OTA_Client_Init(&huart1);
+    BMS_Serial_Link_Init(&huart1);
 
     /* Initialize/calibrate ADCs and capture VREFINT before DCDC owns the
      * ADC1 trigger path.  Without this call adc_get_vdd_uv() remains at the
@@ -255,7 +255,7 @@ void app_main_loop(void)
 {
     const uint32_t now_ms = HAL_GetTick();
     
-    STM32_OTA_Client_Poll();
+    BMS_Serial_Link_Poll();
     BLC_Service_Process(now_ms);
 #ifndef DISABLE_LOGS
     BLC_UartControl_Process();
