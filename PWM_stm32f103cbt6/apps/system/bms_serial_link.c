@@ -4,6 +4,8 @@
 #include "blc_control.h"
 #include "dcdc_power.h"
 #include "board_ntc.h"
+#include "dwin.h"
+#include "dwin_config.h"
 #include <string.h>
 
 #define SLINK_HEADER_1 0xAA
@@ -173,6 +175,20 @@ static void process_command(void) {
                 DCDC_PowerSetConfig(&dcdc_cfg);
                 
                 board_ntc_set_max_temperature_x10(set_overtemp_c * 10);
+                
+                // --- BỔ SUNG LƯU FLASH VÀ CẬP NHẬT MÀN HÌNH DWIN ---
+                DWIN_BlcConfig_t dwin_cfg;
+                if (DWIN_ConfigLoad(&dwin_cfg)) {
+                    dwin_cfg.delta_voltage_cV = set_delta_cv;
+                    dwin_cfg.balance_current_cA = set_current_ca;
+                    dwin_cfg.overtemperature_c = set_overtemp_c;
+                    DWIN_ConfigSave(&dwin_cfg);
+                }
+                
+                DWIN_WriteWords(0x1029U, &set_delta_cv, 1);
+                DWIN_WriteWords(0x1030U, &set_current_ca, 1);
+                DWIN_WriteWords(0x1031U, &set_overtemp_c, 1);
+                // ---------------------------------------------------
                 
                 // Trả về chính cấu hình đó để xác nhận (ACK)
                 send_response(CMD_SET_CONFIG, s_rx_payload, 20);

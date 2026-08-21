@@ -222,6 +222,8 @@ esp_err_t gateway_mqtt_init(void) {
     
     esp_mqtt_client_config_t mqtt_cfg = {
         .broker.address.uri = CONFIG_MQTT_BROKER_URL,
+        .session.keepalive = 60,
+        .network.timeout_ms = 10000,
     };
 
     s_client = esp_mqtt_client_init(&mqtt_cfg);

@@ -190,6 +190,12 @@ void app_main_init(void)
     }
 #endif
 
+    if (BLC_Service_Init() != BLC_OK) {
+        LOGE("BLC", "HC595/route init failed\r\n");
+        Error_Handler();
+    }
+    LOGI("APP", "blc service initialized\r\n");
+
     if (chg_pump_init() != PWM_OK) {
         LOGE("CHG_PUMP", "init failed\r\n");
         Error_Handler();
@@ -223,11 +229,6 @@ void app_main_init(void)
     }
     LOGI("APP", "dcdc power manager initialized\r\n");
     board_ntc_init();
-    if (BLC_Service_Init() != BLC_OK) {
-        LOGE("BLC", "HC595/route init failed\r\n");
-        Error_Handler();
-    }
-    LOGI("APP", "blc service initialized\r\n");
 
 #if BLC_SYSTEM_TEST_ENABLED
     s_blc_system_test_cell = 1u;

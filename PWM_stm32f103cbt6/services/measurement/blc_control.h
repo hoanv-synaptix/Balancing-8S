@@ -11,8 +11,8 @@
 
 #define BLC_CONTROL_CELL_COUNT       DCDC_BLC_CELL_COUNT
 #define BLC_ADC_SETTLE_MS            DCDC_BLC_ADC_SETTLE_TIME_MS
-#define BLC_ADC_SAMPLE_INTERVAL_MS   DCDC_BLC_ROUTE_STEP_INTERVAL_MS
-#define BLC_INTER_ROUTE_DEADTIME_MS  DCDC_BLC_ROUTE_STEP_INTERVAL_MS
+#define BLC_ADC_SAMPLE_INTERVAL_MS   10UL                         /* ADC poll interval while converting */
+#define BLC_INTER_ROUTE_DEADTIME_MS  DCDC_BLC_ROUTE_STEP_INTERVAL_MS  /* Relay Break-Before-Make deadtime */
 #define BLC_MEASUREMENT_TIMEOUT_MS   500UL
 #define BLC_BALANCE_TIME_MIN_MS      10UL
 #define BLC_BALANCE_TIME_MAX_MS      6000000UL
@@ -134,6 +134,7 @@ typedef struct
     bool startup_ir_pending;
     bool startup_ir_scan_active;
     bool route_stop_for_startup_ir;
+    bool route_stop_for_suspend;    /* Set by Suspend(); tells ROUTE_STOP to return to MEAS_IDLE */
     bool ir_scan_is_post_balance;
     bool balance_cycle_had_pulse;
     bool ntc_scan_pending;

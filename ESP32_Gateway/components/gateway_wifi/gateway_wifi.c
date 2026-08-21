@@ -172,6 +172,7 @@ esp_err_t gateway_wifi_init(const gateway_wifi_settings_t *settings) {
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &sta_config));
   }
   ESP_ERROR_CHECK(esp_wifi_start());
+  ESP_ERROR_CHECK(esp_wifi_set_ps(WIFI_PS_NONE));
 
   ESP_LOGI(TAG, "AP started: ssid=%s password=%s", AP_SSID, AP_PASSWORD);
   s_initialized = true;

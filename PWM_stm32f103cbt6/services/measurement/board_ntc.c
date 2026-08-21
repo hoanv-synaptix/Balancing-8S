@@ -50,6 +50,7 @@ static void evaluate_samples(const uint16_t samples[BOARD_NTC_SAMPLE_COUNT],
     if (flags != BOARD_NTC_FLAG_NONE) {
         s_status.valid = false;
         s_status.flags = flags;
+        DCDC_PowerForceSafe();
         return;
     }
 
@@ -67,6 +68,11 @@ static void evaluate_samples(const uint16_t samples[BOARD_NTC_SAMPLE_COUNT],
     }
     s_status.valid = true;
     s_status.flags = BOARD_NTC_FLAG_NONE;
+
+    if (s_status.temperature_x10 >= s_status.max_temperature_x10) {
+        DCDC_PowerForceSafe();
+        s_status.flags |= BOARD_NTC_FLAG_ADC_ERROR; // Or custom flag, just trigger a fault
+    }
 }
 
 void board_ntc_init(void)

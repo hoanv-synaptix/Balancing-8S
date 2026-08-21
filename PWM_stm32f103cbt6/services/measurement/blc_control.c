@@ -560,6 +560,7 @@ void BLC_Control_Init(void)
     s_control.startup_ir_pending = true;
     s_control.startup_ir_scan_active = false;
     s_control.route_stop_for_startup_ir = false;
+    s_control.route_stop_for_suspend = false;
     s_control.ir_scan_is_post_balance = false;
     s_control.balance_cycle_had_pulse = false;
     s_control.ntc_scan_pending = false;
@@ -1648,6 +1649,17 @@ void BLC_Control_Process(uint32_t now_ms)
             s_control.ir_route_held = false;
             s_control.balance_active = false;
             s_control.state = BLC_CONTROL_BALANCE_COMPLETE;
+        } else if (s_control.route_stop_for_suspend) {
+            /* OTA/Suspend requested while route was active.
+             * Hardware relay is already open (ROUTE_STOP called BLC_Service_Stop).
+             * Return to MEAS_IDLE so the OTA state machine can proceed. */
+            s_control.route_stop_for_suspend = false;
+            s_control.ir_route_held = false;
+            s_control.balance_active = false;
+            s_control.scan_active = false;
+            s_control.startup_ir_scan_active = false;
+            s_control.state = BLC_CONTROL_MEAS_IDLE;
+            LOGI("BLC", "route stop for suspend; returning to IDLE\r\n");
         } else {
             s_control.state_started_ms = now_ms;
             s_control.balance_relax_started_ms = now_ms;
@@ -1810,9 +1822,11 @@ void BLC_Control_Process(uint32_t now_ms)
             break;
         }
         s_control.ir_measurement_done = true;
-        if (s_control.startup_ir_scan_active) {
+        if (s_control.startup_ir_scan_active || s_control.balance_stop_requested) {
+            /* Also enter ROUTE_STOP when Suspend has interrupted a startup IR scan
+             * (startup_ir_scan_active was cleared by Suspend but route is still held). */
             BLC_V4_PulseStop();
-            s_control.route_stop_for_startup_ir = true;
+            s_control.route_stop_for_startup_ir = s_control.startup_ir_scan_active;
             s_control.state_started_ms = now_ms;
             s_control.state = BLC_CONTROL_BALANCE_ROUTE_STOP;
             break;
@@ -1888,6 +1902,18 @@ void BLC_Control_Process(uint32_t now_ms)
              (unsigned long)s_control.scan_count);
         break;
 
+    case BLC_CONTROL_FAULT:
+        /* Hardware relay is already safe (HC595 nOE pulled HIGH by enter_fault).
+         * Wait a short cooldown then return to IDLE so that OTA or any
+         * other recovery path (e.g. Suspend → NVIC_SystemReset) can proceed.
+         * Without this case the switch would fall through to default and call
+         * enter_fault() again, creating an infinite loop that blocks OTA. */
+        if (elapsed(now_ms, s_control.state_started_ms, 3000U)) {
+            s_control.state = BLC_CONTROL_MEAS_IDLE;
+            LOGW("BLC", "fault recovered to IDLE\r\n");
+        }
+        break;
+
     default:
         enter_fault();
         break;
@@ -1912,6 +1938,11 @@ void BLC_Control_Suspend(void)
     s_control.startup_ir_scan_active = false;
     s_control.recovery_scan_pending = false;
     s_control.ntc_scan_pending = false;
+    
+    /* If a balance/IR route is currently active, signal ROUTE_STOP to
+     * return directly to MEAS_IDLE rather than looping back to RELAX.
+     * This prevents a deadlock when OTA is triggered mid-scan. */
+    s_control.route_stop_for_suspend = true;
     
     /* Push auto next scan far into future to prevent trigger */
     s_control.auto_next_scan_ms = UINT32_MAX;
