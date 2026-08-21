@@ -367,10 +367,7 @@ static bool balance_start_conditions_ready(void)
     DCDC_PowerStatus_t dcdc = {0};
     const BLC_HandleTypeDef *route = BLC_Service_GetHandle();
     if (!measurement_start_conditions_ready()) return false;
-    if (!startup_ir_scan_valid()) {
-        LOGW("BLC", "auto start blocked reason=ir_invalid\r\n");
-        return false;
-    }
+    
     if (!DWIN_IsConfigApplied()) {
         LOGW("BLC", "auto start blocked reason=config_pending\r\n");
         return false;
@@ -557,7 +554,7 @@ void BLC_Control_Init(void)
     s_control.ir_route_held = false;
     s_control.route_stop_for_scan = false;
     s_control.route_stop_for_complete = false;
-    s_control.startup_ir_pending = true;
+    s_control.startup_ir_pending = false;
     s_control.startup_ir_scan_active = false;
     s_control.route_stop_for_startup_ir = false;
     s_control.ir_scan_is_post_balance = false;
@@ -683,7 +680,6 @@ bool BLC_Control_RequestBalanceStart(uint32_t balance_time_ms)
         s_control.balance_active || s_control.scan_auto ||
         s_control.measurement_auto ||
         !cell_scan_valid() ||
-        !startup_ir_scan_valid() ||
         !DCDC_PowerGetStatus(&dcdc_status) ||
         dcdc_status.state != DCDC_STATE_IDLE ||
         dcdc_status.mode != DCDC_MODE_CC_CV ||
@@ -1627,8 +1623,8 @@ void BLC_Control_Process(uint32_t now_ms)
                         schedule_next_auto_scan(now_ms);
                     }
                 } else {
-                    LOGW("BLCIR", "startup IR scan incomplete; retry after Vcell scan\r\n");
-                    s_control.startup_ir_pending = true;
+                    LOGW("BLCIR", "startup IR scan incomplete; skipping\r\n");
+                    s_control.startup_ir_pending = false;
                     schedule_next_auto_scan(now_ms);
                 }
             }
