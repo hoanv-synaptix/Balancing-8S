@@ -554,7 +554,7 @@ void BLC_Control_Init(void)
     s_control.ir_route_held = false;
     s_control.route_stop_for_scan = false;
     s_control.route_stop_for_complete = false;
-    s_control.startup_ir_pending = false;
+    s_control.startup_ir_pending = true;
     s_control.startup_ir_scan_active = false;
     s_control.route_stop_for_startup_ir = false;
     s_control.ir_scan_is_post_balance = false;
@@ -1610,10 +1610,15 @@ void BLC_Control_Process(uint32_t now_ms)
                     LOGI("BLCIR", "post-balance IR scan complete valid=%u\r\n",
                          ir_valid ? 1U : 0U);
                     schedule_next_auto_scan(now_ms);
-                } else if (ir_valid) {
-                    BLC_Ir_CommitScan();
+                } else {
+                    if (ir_valid) {
+                        BLC_Ir_CommitScan();
+                        LOGI("BLCIR", "startup IR scan complete valid=1\r\n");
+                    } else {
+                        LOGW("BLCIR", "startup IR scan incomplete; skipping\r\n");
+                    }
                     s_control.startup_ir_pending = false;
-                    LOGI("BLCIR", "startup IR scan complete valid=1\r\n");
+                    
                     if (BLC_OPERATION_MODE == BLC_OPERATION_MODE_AUTO &&
                         balance_start_conditions_ready()) {
                         if (!BLC_Control_RequestBalanceStart(0u)) {
@@ -1622,10 +1627,6 @@ void BLC_Control_Process(uint32_t now_ms)
                     } else {
                         schedule_next_auto_scan(now_ms);
                     }
-                } else {
-                    LOGW("BLCIR", "startup IR scan incomplete; skipping\r\n");
-                    s_control.startup_ir_pending = false;
-                    schedule_next_auto_scan(now_ms);
                 }
             }
         } else if (s_control.route_stop_for_scan) {
