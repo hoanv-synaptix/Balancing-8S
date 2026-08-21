@@ -10,6 +10,7 @@
 #include "ota_cloud.h"
 #include "stm32_ota.h"
 #include "gateway_mqtt.h"
+#include "bms_serial_master.h"
 
 #define TXD_PIN GPIO_NUM_4
 #define RXD_PIN GPIO_NUM_5
@@ -81,6 +82,7 @@ esp_err_t gateway_app_init(void) {
   ESP_ERROR_CHECK(gateway_storage_init());
   ESP_ERROR_CHECK(gateway_storage_load_wifi_settings(&wifi_settings));
   ESP_ERROR_CHECK(init_uart());
+  bms_master_init(UART_PORT);
   ESP_ERROR_CHECK(gateway_wifi_init(&wifi_settings));
 
   ESP_ERROR_CHECK(ota_cloud_init());

@@ -882,6 +882,13 @@ D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_web/CMakeFiles/list_install_
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_web/CMakeFiles/install.dir
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_web/CMakeFiles/install/local.dir
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_web/CMakeFiles/install/strip.dir
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/CMakeFiles/__idf_bms_serial_master.dir
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/CMakeFiles/edit_cache.dir
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/CMakeFiles/rebuild_cache.dir
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/CMakeFiles/list_install_components.dir
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/CMakeFiles/install.dir
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/CMakeFiles/install/local.dir
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/CMakeFiles/install/strip.dir
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_mqtt/CMakeFiles/__idf_gateway_mqtt.dir
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_mqtt/CMakeFiles/edit_cache.dir
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_mqtt/CMakeFiles/rebuild_cache.dir

@@ -163,8 +163,10 @@ D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_storage/libgateway_storage.a
 D:/Projects/PWM/esp32_gateway/build/esp-idf/ota_cloud/libota_cloud.a
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_web/libgateway_web.a
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_wifi/libgateway_wifi.a
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/libbms_serial_master.a
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_mqtt/libgateway_mqtt.a
 D:/Projects/PWM/esp32_gateway/build/esp-idf/mqtt/libmqtt.a
+D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/libbms_serial_master.a
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_app/libgateway_app.a
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_web/libgateway_web.a
 D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_mqtt/libgateway_mqtt.a

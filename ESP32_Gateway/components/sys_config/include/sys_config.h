@@ -28,3 +28,9 @@
 #define CONFIG_MQTT_CMD_TOPIC     "bambo_bms/gateway/ota/cmd"
 #define CONFIG_MQTT_STATUS_TOPIC  "bambo_bms/gateway/ota/status"
 #define CONFIG_MQTT_CMD_UPDATE_PAYLOAD "1"
+
+#define TOPIC_TELEMETRY_REQ "bambo_bms/gateway/telemetry/req"
+#define TOPIC_TELEMETRY_RES "bambo_bms/gateway/telemetry/res"
+#define TOPIC_CONFIG_REQ    "bambo_bms/gateway/config/req"
+#define TOPIC_CONFIG_RES    "bambo_bms/gateway/config/res"
+#define TOPIC_CONFIG_SET    "bambo_bms/gateway/config/set"

@@ -17,6 +17,10 @@ import time
 import argparse
 import struct
 
+# Fix encoding for Windows console
+if hasattr(sys.stdout, 'reconfigure'):
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+
 # =====================================================================
 # Protocol Constants
 # =====================================================================
@@ -84,11 +88,15 @@ def parse_frame(data, verbose=False):
 # Serial Communication Helper
 # =====================================================================
 def send_and_receive(ser, cmd, payload=b'', timeout=2.0, verbose=False):
-    """Gửi lệnh và đợi phản hồi. Trả về (success, cmd, payload)."""
+    """Gửi lệnh và đợi phản hồi đúng cmd. Trả về (success, cmd, payload)."""
     frame = build_frame(cmd, payload)
     if verbose:
         print(f"  TX: {frame.hex(' ')}")
+
+    # Drain bất kỳ byte thừa nào từ lần trước
+    time.sleep(0.05)
     ser.reset_input_buffer()
+
     ser.write(frame)
 
     deadline = time.time() + timeout
@@ -101,7 +109,21 @@ def send_and_receive(ser, cmd, payload=b'', timeout=2.0, verbose=False):
                 print(f"  RX raw: {buf.hex(' ')}")
             result = parse_frame(buf, verbose)
             if result:
-                return (True, result[0], result[1])
+                rcmd, rpayload = result
+                if rcmd != cmd:
+                    # Nhận nhầm frame của lệnh khác, bỏ qua và đọc tiếp
+                    if verbose:
+                        print(f"  [SKIP] Got CMD=0x{rcmd:02X}, expected 0x{cmd:02X}, skipping...")
+                    # Tìm và bỏ qua frame đó trong buf
+                    for i in range(len(buf) - 4):
+                        if buf[i] == HEADER_1 and buf[i+1] == HEADER_2:
+                            frame_len = buf[i+2]
+                            end = i + 4 + frame_len + 1
+                            if end <= len(buf):
+                                buf = buf[end:]
+                                break
+                    continue
+                return (True, rcmd, rpayload)
         time.sleep(0.01)
     return (False, None, None)
 

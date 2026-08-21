@@ -594,6 +594,11 @@ endif()
 
 if(NOT CMAKE_INSTALL_LOCAL_ONLY)
   # Include the install script for the subdirectory.
+  include("D:/Projects/PWM/esp32_gateway/build/esp-idf/bms_serial_master/cmake_install.cmake")
+endif()
+
+if(NOT CMAKE_INSTALL_LOCAL_ONLY)
+  # Include the install script for the subdirectory.
   include("D:/Projects/PWM/esp32_gateway/build/esp-idf/gateway_mqtt/cmake_install.cmake")
 endif()
 

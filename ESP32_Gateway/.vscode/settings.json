@@ -13,6 +13,6 @@
     "--query-driver=**",
     "--compile-commands-dir=d:\\Projects\\PWM\\ESP32_Gateway\\build"
   ],
-  "idf.portWin": "COM22",
+  "idf.portWin": "COM9",
   "idf.flashType": "JTAG"
 }

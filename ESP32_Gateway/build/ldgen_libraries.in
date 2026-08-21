@@ -163,8 +163,10 @@ $<TARGET_FILE:__idf_gateway_storage>
 $<TARGET_FILE:__idf_ota_cloud>
 $<TARGET_FILE:idf::gateway_web>
 $<TARGET_FILE:__idf_gateway_wifi>
+$<TARGET_FILE:idf::bms_serial_master>
 $<TARGET_FILE:idf::gateway_mqtt>
 $<TARGET_FILE:__idf_mqtt>
+$<TARGET_FILE:__idf_bms_serial_master>
 $<TARGET_FILE:idf::gateway_app>
 $<TARGET_FILE:__idf_gateway_web>
 $<TARGET_FILE:__idf_gateway_mqtt>

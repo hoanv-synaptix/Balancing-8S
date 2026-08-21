@@ -60,11 +60,17 @@ static void send_response(uint8_t cmd, const uint8_t *payload, uint8_t len) {
         checksum ^= payload[i];
     }
     
+    // Gửi toàn bộ dữ liệu ra USART1 (sẽ block cho tới khi xong)
     HAL_UART_Transmit(s_huart, header, 4, 10);
     if (len > 0 && payload != NULL) {
         HAL_UART_Transmit(s_huart, (uint8_t*)payload, len, 50);
     }
     HAL_UART_Transmit(s_huart, &checksum, 1, 10);
+    
+    // Xóa bộ đệm RX ngay sau khi TX để chống hiện tượng Local Echo 
+    // trên các mạch có chung chân TX/RX hoặc có rò điện chéo.
+    usart1_flush();
+    s_rx_state = RX_STATE_HEADER1;
 }
 
 static void process_command(void) {
