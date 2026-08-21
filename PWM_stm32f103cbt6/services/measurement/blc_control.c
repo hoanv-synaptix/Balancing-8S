@@ -25,6 +25,12 @@ static bool cell_scan_valid(void);
 static DCDC_RuntimeConfig_t s_ir_saved_dcdc_config;
 static bool s_ir_dcdc_config_saved;
 
+#define BLC_THERMAL_DEBOUNCE_MS     3000UL
+#define BLC_THERMAL_HYSTERESIS_X10  50
+
+static uint32_t s_thermal_overtemp_start_ms = 0;
+static bool s_thermal_tripped = false;
+
 static bool prepare_ir_dcdc_config(void)
 {
     DCDC_RuntimeConfig_t config;
@@ -228,7 +234,7 @@ static bool cell_scan_valid(void)
 static bool balance_power_sequence_active(void)
 {
     return s_control.state >= BLC_CONTROL_BALANCE_ROUTE_START &&
-           s_control.state <= BLC_CONTROL_BALANCE_RECOVERY;
+           s_control.state < BLC_CONTROL_BALANCE_RECOVERY;
 }
 
 static bool startup_ir_scan_valid(void)
@@ -284,48 +290,55 @@ static bool thermal_safety_ready(bool log_reason)
         if (log_reason) LOGW("BLC", "auto start blocked reason=board_ntc_invalid\r\n");
         return false;
     }
-    if (board.protection_tripped || board.flags != BOARD_NTC_FLAG_NONE) {
-        if (log_reason) LOGW("BLC", "auto start blocked reason=board_ntc_fault flags=0x%08lx\r\n",
-                              (unsigned long)board.flags);
-        return false;
-    }
-    if (board.temperature_x10 >= board.max_temperature_x10) {
-        if (log_reason) LOGW("BLC", "auto start blocked reason=board_overtemp temp=%ld.%ld limit=%ld.%ld\r\n",
-                              (long)(board.temperature_x10 / 10),
-                              (long)(board.temperature_x10 < 0 ?
-                                  -(board.temperature_x10 % 10) :
-                                  board.temperature_x10 % 10),
-                              (long)(board.max_temperature_x10 / 10),
-                              (long)(board.max_temperature_x10 % 10));
+    if (board.flags != BOARD_NTC_FLAG_NONE) {
+        if (log_reason) LOGW("BLC", "auto start blocked reason=board_ntc_fault flags=0x%08lx\r\n", (unsigned long)board.flags);
         return false;
     }
     if (!cell_ntc_scan_ready()) {
         if (log_reason) LOGW("BLC", "auto start blocked reason=ntc_scan_pending_or_invalid\r\n");
         return false;
     }
+
+    int16_t max_temp = board.temperature_x10;
+    uint8_t max_cell = 0;
+
     for (uint8_t cell = 1U; cell <= BLC_CONTROL_CELL_COUNT; ++cell) {
         const BLC_NtcRecord_t *record = BLC_Ntc_GetRecord(cell);
-        const uint32_t physical_flags =
-            BLC_NTC_FLAG_ADC_ERROR |
-            BLC_NTC_FLAG_RAW_LOW_SHORT |
-            BLC_NTC_FLAG_RAW_HIGH_OPEN;
+        const uint32_t physical_flags = BLC_NTC_FLAG_ADC_ERROR | BLC_NTC_FLAG_RAW_LOW_SHORT | BLC_NTC_FLAG_RAW_HIGH_OPEN;
         if ((record->flags & physical_flags) != 0U) {
-            if (log_reason) LOGW("BLC", "auto start blocked reason=ntc_fault cell=%u flags=0x%08lx\r\n",
-                                  (unsigned)cell, (unsigned long)record->flags);
+            if (log_reason) LOGW("BLC", "auto start blocked reason=ntc_fault cell=%u flags=0x%08lx\r\n", (unsigned)cell, (unsigned long)record->flags);
             return false;
         }
-        if (record->temperature_x10 >= board.max_temperature_x10) {
-            if (log_reason) LOGW("BLC", "auto start blocked reason=cell_overtemp cell=%u temp=%ld.%ld limit=%ld.%ld\r\n",
-                                  (unsigned)cell,
-                                  (long)(record->temperature_x10 / 10),
-                                  (long)(record->temperature_x10 < 0 ?
-                                      -(record->temperature_x10 % 10) :
-                                      record->temperature_x10 % 10),
-                                  (long)(board.max_temperature_x10 / 10),
-                                  (long)(board.max_temperature_x10 % 10));
-            return false;
+        if (record->temperature_x10 > max_temp) {
+            max_temp = record->temperature_x10;
+            max_cell = cell;
         }
     }
+
+    uint32_t now_ms = HAL_GetTick();
+    if (max_temp >= board.max_temperature_x10) {
+        if (s_thermal_overtemp_start_ms == 0) {
+            s_thermal_overtemp_start_ms = now_ms;
+        } else if ((now_ms - s_thermal_overtemp_start_ms) >= BLC_THERMAL_DEBOUNCE_MS) {
+            s_thermal_tripped = true;
+        }
+    } else {
+        s_thermal_overtemp_start_ms = 0;
+        if (max_temp <= board.max_temperature_x10 - BLC_THERMAL_HYSTERESIS_X10) {
+            s_thermal_tripped = false;
+        }
+    }
+
+    if (s_thermal_tripped) {
+        if (log_reason) {
+            LOGW("BLC", "auto start blocked reason=thermal_tripped max_temp=%ld.%ld limit=%ld.%ld (cell=%u)\r\n",
+                 (long)(max_temp / 10), (long)(max_temp < 0 ? -(max_temp % 10) : max_temp % 10),
+                 (long)(board.max_temperature_x10 / 10), (long)(board.max_temperature_x10 % 10),
+                 (unsigned)max_cell);
+        }
+        return false;
+    }
+
     return true;
 }
 

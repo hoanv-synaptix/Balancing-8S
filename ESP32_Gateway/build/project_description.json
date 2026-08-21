@@ -1,7 +1,7 @@
 {
     "version":            "1.2",
     "project_name":       "ESP32_Gateway",
-    "project_version":    "c18c40d-dirty",
+    "project_version":    "fb319ed-dirty",
     "project_path":       "D:/Projects/PWM/esp32_gateway",
     "idf_path":           "C:/esp/v5.5.4/esp-idf",
     "build_dir":          "D:/Projects/PWM/esp32_gateway/build",

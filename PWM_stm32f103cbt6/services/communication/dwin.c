@@ -631,18 +631,14 @@ static void update_cache(void)
         }
     }
     /* Keep the last balancing current throughout the complete balance
-     * sequence.  The state briefly passes through POWER_STOP/RELAX and the
-     * IR pulse states while DCDC is intentionally idle; checking only
-     * BALANCE_RELAX made the overview value drop to zero during those
-     * transitions. */
-    const bool balance_sequence =
-        blc->state >= BLC_CONTROL_BALANCE_ROUTE_START &&
-        blc->state <= BLC_CONTROL_BALANCE_RECOVERY;
+     * sequence, including relax and the rescan phases between pulses. */
+    const bool balance_sequence = blc->balance_active;
     if (blc->state == BLC_CONTROL_BALANCE_RUN) {
         /* During the active pulse, replace the cached value with the latest
-         * valid DCDC feedback sample. */
+         * valid DCDC feedback sample. Only update when current is stable
+         * (CC_RUN/CV_RUN) to avoid showing ramping values and dropping to 0. */
         if (DCDC_PowerGetStatus(&dcdc) &&
-            dcdc.state != DCDC_STATE_IDLE &&
+            (dcdc.state == DCDC_STATE_CC_RUN || dcdc.state == DCDC_STATE_CV_RUN) &&
             dcdc_current_get_sample(&current) && current.valid) {
             s_overview[1] = clamp_word(current.current_ma / 10);
         }

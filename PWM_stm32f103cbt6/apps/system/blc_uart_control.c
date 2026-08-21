@@ -233,7 +233,7 @@ static void print_board_ntc_status(void)
         return;
     }
     LOGI("BOARD_NTC", "valid=%u raw=%u resistance=%luOhm temp=%ld.%ldC "
-         "max=%ld.%ldC tripped=%u flags=0x%08lx timestamp=%lums\r\n",
+         "max=%ld.%ldC flags=0x%08lx timestamp=%lums\r\n",
          status.valid ? 1U : 0U,
          (unsigned)status.raw,
          (unsigned long)status.resistance_ohm,
@@ -243,7 +243,6 @@ static void print_board_ntc_status(void)
                 status.temperature_x10 % 10),
          (long)(status.max_temperature_x10 / 10),
          (long)(status.max_temperature_x10 % 10),
-         status.protection_tripped ? 1U : 0U,
          (unsigned long)status.flags,
          (unsigned long)status.timestamp_ms);
 }

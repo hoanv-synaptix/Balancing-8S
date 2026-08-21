@@ -25,7 +25,6 @@ typedef enum {
 
 typedef struct {
     bool valid;
-    bool protection_tripped;
     uint16_t raw;
     uint32_t resistance_ohm;
     int16_t temperature_x10;

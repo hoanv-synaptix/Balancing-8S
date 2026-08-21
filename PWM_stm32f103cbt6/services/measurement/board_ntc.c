@@ -33,15 +33,6 @@ static uint16_t median_u16(const uint16_t values[BOARD_NTC_SAMPLE_COUNT])
     return sorted[BOARD_NTC_SAMPLE_COUNT / 2U];
 }
 
-static void trip_protection(void)
-{
-    if (s_status.protection_tripped) {
-        return;
-    }
-    s_status.protection_tripped = true;
-    DCDC_PowerForceSafe();
-}
-
 static void evaluate_samples(const uint16_t samples[BOARD_NTC_SAMPLE_COUNT],
                              uint32_t timestamp_ms, uint32_t flags)
 {
@@ -59,7 +50,6 @@ static void evaluate_samples(const uint16_t samples[BOARD_NTC_SAMPLE_COUNT],
     if (flags != BOARD_NTC_FLAG_NONE) {
         s_status.valid = false;
         s_status.flags = flags;
-        trip_protection();
         return;
     }
 
@@ -77,10 +67,6 @@ static void evaluate_samples(const uint16_t samples[BOARD_NTC_SAMPLE_COUNT],
     }
     s_status.valid = true;
     s_status.flags = BOARD_NTC_FLAG_NONE;
-
-    if (s_status.temperature_x10 >= s_status.max_temperature_x10) {
-        trip_protection();
-    }
 }
 
 void board_ntc_init(void)
